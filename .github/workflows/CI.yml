@@ -53,8 +53,8 @@ jobs:
       - name: Check pre-commit hook
         uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
 
-  check_pyright:
-    name: Check - pyright
+  check_ty:
+    name: Check - ty
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source code
@@ -67,8 +67,8 @@ jobs:
         with:
           uv-groups: "type"
 
-      - name: Check - pyright
-        run: uv run pyright .
+      - name: Check - ty
+        run: uv run ty check .
 
   check_documentation:
     name: Check - Documentation
@@ -89,7 +89,7 @@ jobs:
 
   run_python_tests:
     name: Run tests (Python)
-    needs: [check_pre_commit, check_pyright]
+    needs: [check_pre_commit, check_ty]
     runs-on: ubuntu-latest
     strategy:
       matrix:
