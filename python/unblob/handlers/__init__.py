@@ -50,6 +50,7 @@ from .compression import (
 from .executable import elf, macho, xalz
 from .executable.pe import pe
 from .filesystem import (
+    apfs,
     btrfs_stream,
     cramfs,
     cromfs,
@@ -78,6 +79,7 @@ __all__ = [
 ]
 
 BUILTIN_HANDLERS: Handlers = (
+    apfs.APFSHandler,
     cramfs.CramFSHandler,
     cromfs.CROMFSHandler,
     deafbead.DeafBeadHandler,
