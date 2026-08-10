@@ -71,6 +71,8 @@ class AirohaExtractor(Extractor):
     def _read_sections(self, file: File) -> list:
         tlv = self._struct_parser.parse("airoha_tlv_header_t", file, Endian.LITTLE)
         while tlv.tlv_type != TlvType.MOVER_INFO:
+            if tlv.tlv_length == 0:
+                raise InvalidInputFormat("Airoha TLV with zero length, cannot advance")
             file.seek(tlv.tlv_length, io.SEEK_CUR)
             tlv = self._struct_parser.parse("airoha_tlv_header_t", file, Endian.LITTLE)
 
