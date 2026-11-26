@@ -1,7 +1,15 @@
+import gzip
+from pathlib import Path
+
 import pytest
 
 from unblob.file_utils import File, InvalidInputFormat
-from unblob.handlers.archive.dlink.deafbead import DeafBeadHandler
+from unblob.handlers.archive.dlink.deafbead import (
+    FILE_MAGIC,
+    DeafBeadExtractor,
+    DeafBeadHandler,
+)
+from unblob.report import PathTraversalProblem
 from unblob.testing import unhex
 
 DB_FILE_CONTENTS = unhex(
@@ -58,3 +66,26 @@ def test_invalid_chunk(contents, error):
     handler = DeafBeadHandler()
     with pytest.raises(error):
         handler.calculate_chunk(file, 0)
+
+
+def test_extract_reports_path_traversal(tmp_path: Path):
+    # entry names are Windows paths, so "..\\" escapes the extraction directory
+    payload = gzip.compress(b"owned")
+    name = b"..\\escaped.txt"
+    entry = (
+        FILE_MAGIC
+        + len(name).to_bytes(2, "little")
+        + name
+        + len(payload).to_bytes(4, "little")
+        + payload
+    )
+    inpath = tmp_path / "escape.bin"
+    inpath.write_bytes(bytes.fromhex("deafbead") + entry)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    result = DeafBeadExtractor().extract(inpath, outdir)
+
+    assert result is not None
+    assert [type(report) for report in result.reports] == [PathTraversalProblem]
+    assert not (tmp_path / "escaped.txt").exists()

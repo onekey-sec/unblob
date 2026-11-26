@@ -8,6 +8,7 @@ from pathlib import Path
 from unblob.file_utils import Endian, File, FileSystem, InvalidInputFormat, StructParser
 from unblob.models import (
     Extractor,
+    ExtractResult,
     HandlerDoc,
     HandlerType,
     HexString,
@@ -70,7 +71,7 @@ class MoxaFRMExtractor(Extractor):
     def __init__(self):
         self._struct_parser = StructParser(C_DEFINITIONS)
 
-    def extract(self, inpath: Path, outdir: Path):
+    def extract(self, inpath: Path, outdir: Path) -> ExtractResult:
         fs = FileSystem(outdir)
         with File.from_path(inpath) as file:
             header = self._struct_parser.parse(
@@ -79,6 +80,7 @@ class MoxaFRMExtractor(Extractor):
             sections = self._parse_section_table(file, header.section_count)
             for section in sections:
                 self._extract_section(section, file, fs)
+        return ExtractResult(reports=fs.problems)
 
     def _parse_section_table(self, file: File, section_count: int):
         return [

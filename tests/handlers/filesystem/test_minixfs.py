@@ -1,4 +1,6 @@
 import stat
+import struct
+from pathlib import Path
 
 import pytest
 
@@ -6,12 +8,14 @@ from unblob.file_utils import Endian, File, InvalidInputFormat
 from unblob.handlers.filesystem.minixfs import (
     VERSION_TO_C_DEFINITIONS,
     MinixFS,
+    MinixFSExtractor,
     MinixFSv1Handler,
     MinixFSv2Handler,
     MinixFSv3Handler,
     MinixInode,
     get_endianness,
 )
+from unblob.report import PathTraversalProblem
 from unblob.testing import unhex
 
 BLOCK_SIZE = 0x400
@@ -247,3 +251,53 @@ def test_read_directory_accepts_name_filling_the_field():
 def test_magic(superblock, endianness, handler):
     file = File.from_bytes(superblock)
     assert get_endianness(file, handler.VERSION) == endianness
+
+
+def _v1_inode(mode: int, size: int, zone: int) -> bytes:
+    # i_mode, i_uid, i_size, i_time, i_gid, i_nlinks, i_zone[9]
+    return struct.pack("<HHIIBB", mode, 0, size, 0, 0, 1) + struct.pack(
+        "<9H", zone, *([0] * 8)
+    )
+
+
+def _v1_image(name: bytes, content: bytes) -> bytes:
+    """Build a v1 image with a root directory holding a single regular file."""
+    image = bytearray(NULL * 32 * BLOCK_SIZE)
+    image[BLOCK_SIZE : BLOCK_SIZE + len(SUPERBLOCK_V1_LE_14)] = SUPERBLOCK_V1_LE_14
+    entries = _v1_dir_entry(1, b".") + _v1_dir_entry(1, b"..") + _v1_dir_entry(2, name)
+    # one inode map block and one zone map block, so the inode table starts at block 4
+    image[4 * BLOCK_SIZE : 4 * BLOCK_SIZE + 32] = _v1_inode(
+        stat.S_IFDIR | 0o755, len(entries), 5
+    )
+    image[4 * BLOCK_SIZE + 32 : 4 * BLOCK_SIZE + 64] = _v1_inode(
+        stat.S_IFREG | 0o644, len(content), 6
+    )
+    image[5 * BLOCK_SIZE : 5 * BLOCK_SIZE + len(entries)] = entries
+    image[6 * BLOCK_SIZE : 6 * BLOCK_SIZE + len(content)] = content
+    return bytes(image)
+
+
+def test_extract_reports_path_traversal(tmp_path: Path):
+    inpath = tmp_path / "escape.img"
+    inpath.write_bytes(_v1_image(b"../escaped.txt", b"owned"))
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    result = MinixFSExtractor(1).extract(inpath, outdir)
+
+    assert result is not None
+    assert [type(report) for report in result.reports] == [PathTraversalProblem]
+    assert not (tmp_path / "escaped.txt").exists()
+
+
+def test_extract_without_problems(tmp_path: Path):
+    inpath = tmp_path / "plain.img"
+    inpath.write_bytes(_v1_image(b"good.txt", b"hello"))
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    result = MinixFSExtractor(1).extract(inpath, outdir)
+
+    assert result is not None
+    assert result.reports == []
+    assert (outdir / "good.txt").read_bytes() == b"hello"

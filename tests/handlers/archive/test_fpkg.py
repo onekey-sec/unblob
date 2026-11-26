@@ -1,7 +1,16 @@
+import struct
+from pathlib import Path
+
 import pytest
 
 from unblob.file_utils import File, InvalidInputFormat
-from unblob.handlers.archive.dlink.fpkg import FPKGHandler
+from unblob.handlers.archive.dlink.fpkg import (
+    FILE_HEADER_SIZE,
+    FileType,
+    FPKGExtractor,
+    FPKGHandler,
+)
+from unblob.report import PathTraversalProblem
 from unblob.testing import unhex
 
 DB_FILE_CONTENTS = unhex(
@@ -58,3 +67,19 @@ def test_invalid_chunk(contents, error):
     file = File.from_bytes(contents)
     with pytest.raises(InvalidInputFormat, match=error):
         handler.calculate_chunk(file, 0)
+
+
+def test_extract_reports_path_traversal(tmp_path: Path):
+    entry_header = struct.pack(">IHHI", FILE_HEADER_SIZE, FileType.REGULAR_FILE, 0, 4)
+    name = b"../escaped.cfg".ljust(FILE_HEADER_SIZE - len(entry_header), b"\x00")
+    inpath = tmp_path / "escape.fpkg"
+    # the first entry starts at 0x34 in the sample header
+    inpath.write_bytes(DB_FILE_CONTENTS[:0x34] + entry_header + name + b"data")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    result = FPKGExtractor().extract(inpath, outdir)
+
+    assert result is not None
+    assert [type(report) for report in result.reports] == [PathTraversalProblem]
+    assert not (tmp_path / "escaped.cfg").exists()

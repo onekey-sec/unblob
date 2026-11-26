@@ -16,6 +16,7 @@ from unblob.file_utils import (
 )
 from unblob.models import (
     Extractor,
+    ExtractResult,
     File,
     HandlerDoc,
     HandlerType,
@@ -333,11 +334,12 @@ class MinixFSExtractor(Extractor):
             raise ValueError(f"Unsupported MINIX FS version: {self.version}")
         return cdefs
 
-    def extract(self, inpath: Path, outdir: Path):
+    def extract(self, inpath: Path, outdir: Path) -> ExtractResult:
         fs = FileSystem(outdir)
         with File.from_path(inpath) as file:
             minix = MinixFS(file, self.version, self.c_definitions)
             minix.extract(fs)
+        return ExtractResult(reports=fs.problems)
 
 
 def get_endianness(file: File, version: int) -> Endian:
