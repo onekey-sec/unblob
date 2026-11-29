@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path, PosixPath
 from unittest import mock
 
@@ -13,7 +14,7 @@ from unblob.report import (
     ExtractorTimedOut,
     MaxExtractedSizeExceededReport,
 )
-from unblob.size_limit import ExtractedSizeLimit
+from unblob.size_limit import ExtractedSizeLimit, get_dir_size
 
 
 def test_command_templating():
@@ -194,3 +195,43 @@ def test_command_within_max_extracted_size(tmpdir: Path):
 
     assert (outdir / "created").stat().st_size == 1000
     assert limit.extracted_size == 1000
+
+
+SLOW_FILE_WRITER = (
+    "import time\n"
+    "with open('{outdir}/bomb', 'wb') as f:\n"
+    "    while True:\n"
+    "        f.write(bytes(16 * 1024))\n"
+    "        f.flush()\n"
+    "        time.sleep(0.005)"
+)
+
+
+def test_parallel_commands_share_max_extracted_size(tmp_path: Path):
+    # Two bombs extracted in parallel are stopped once they write the limit
+    # together, not once each of them wrote the limit on its own.
+    max_size = 1024 * 1024
+    limit = ExtractedSizeLimit(max_size)
+    command = Command("python", "-c", SLOW_FILE_WRITER)
+    errors = []
+
+    def extract(outdir: Path):
+        outdir.mkdir()
+        try:
+            limit.extract(outdir, command.extract, Path("input"), outdir)
+        except ExtractError as e:
+            errors.append(e)
+
+    with mock.patch.object(command_module, "SIZE_CHECK_INTERVAL", 0.01):
+        threads = [
+            threading.Thread(target=extract, args=(tmp_path / f"out{i}",))
+            for i in range(2)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    assert len(errors) == 2
+    assert limit.extracted_size == get_dir_size(tmp_path)
+    assert max_size < limit.extracted_size < max_size * 3 // 2

@@ -226,11 +226,12 @@ limit:
 unblob --max-extracted-size 10G firmware.bin
 ```
 
-The limit is enforced on a best effort basis: extractors running in parallel
-may each go a bit over it before they are stopped, and extractors implemented
-in Python are only checked after they finish. If you process untrusted files,
-it is a good idea to also extract them to a separate volume or a directory with
-a disk quota.
+The limit is enforced on a best effort basis: the output of running external
+extractors is checked about once a second, so extractors running in parallel
+may each write up to a second worth of output over it before they are stopped,
+and extractors implemented in Python are only checked after they finish. If you
+process untrusted files, it is a good idea to also extract them to a separate
+volume or a directory with a disk quota.
 
 ## Full Command line interface
 

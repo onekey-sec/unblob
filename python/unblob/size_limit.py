@@ -28,8 +28,8 @@ logger = get_logger()
 
 P = ParamSpec("P")
 
-_active_limit: contextvars.ContextVar["ExtractedSizeLimit | None"] = (
-    contextvars.ContextVar("active_extracted_size_limit", default=None)
+_active_extraction: contextvars.ContextVar["_ActiveExtraction | None"] = (
+    contextvars.ContextVar("active_extraction", default=None)
 )
 
 
@@ -128,12 +128,13 @@ class ExtractedSizeLimit:
             )
             raise ExtractError(report)
 
-        token = _active_limit.set(self)
+        extraction = _ActiveExtraction(self, extract_dir)
+        token = _active_extraction.set(extraction)
         try:
             result = extract(*args, **kwargs)
         finally:
-            _active_limit.reset(token)
-            self.add(get_dir_size(extract_dir))
+            _active_extraction.reset(token)
+            extraction.update()
 
         if self.is_exceeded():
             report = self.make_report()
@@ -148,6 +149,27 @@ class ExtractedSizeLimit:
         return result
 
 
-def get_active_limit() -> ExtractedSizeLimit | None:
-    """Return the limit of the extraction running in the current context, if any."""
-    return _active_limit.get()
+class _ActiveExtraction:
+    """One running extraction, whose output is added to the total as it grows.
+
+    Accounting the output of running extractions (not only of finished ones)
+    makes extractions running in parallel see each other's output, so they
+    are stopped together, and none of them can use up the whole budget on its
+    own.
+    """
+
+    def __init__(self, limit: ExtractedSizeLimit, extract_dir: Path):
+        self.limit = limit
+        self.extract_dir = extract_dir
+        self._accounted = 0
+
+    def update(self) -> None:
+        """Add the growth of ``extract_dir`` since the last update to the total."""
+        size = get_dir_size(self.extract_dir)
+        self.limit.add(size - self._accounted)
+        self._accounted = size
+
+
+def get_active_extraction() -> _ActiveExtraction | None:
+    """Return the extraction running in the current context, if any."""
+    return _active_extraction.get()

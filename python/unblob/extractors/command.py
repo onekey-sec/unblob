@@ -12,7 +12,7 @@ from unblob.report import (
     ExtractorDependencyNotFoundReport,
     ExtractorTimedOut,
 )
-from unblob.size_limit import ExtractedSizeLimit, get_active_limit, get_dir_size
+from unblob.size_limit import get_active_extraction
 
 if TYPE_CHECKING:
     import io
@@ -58,7 +58,12 @@ class Command(Extractor):
             with subprocess.Popen(
                 cmd, stdout=stdout_file, stderr=subprocess.PIPE
             ) as proc:
-                stdout, stderr = _communicate(proc, command, outdir, get_active_limit())
+                try:
+                    stdout, stderr = _communicate(proc, command)
+                except BaseException:
+                    # like subprocess.run(), don't leave the command running
+                    proc.kill()
+                    raise
             if proc.returncode != 0:
                 error_report = ExtractCommandFailedReport(
                     command=command,
@@ -108,35 +113,38 @@ class Command(Extractor):
 def _communicate(
     proc: subprocess.Popen,
     command: str,
-    outdir: Path,
-    size_limit: ExtractedSizeLimit | None,
 ) -> tuple[bytes | None, bytes | None]:
     """Wait for the command to finish, like ``subprocess.run`` does.
 
-    With a maximum extracted size in effect, the size of ``outdir`` is checked
-    periodically, and the command is killed once its output would make the
-    total extracted size exceed the limit.
+    With a maximum extracted size in effect, the output of the running
+    extraction is periodically added to the total extracted size, and the
+    command is killed once the total exceeds the limit.
     """
+    extraction = get_active_extraction()
     deadline = time.monotonic() + COMMAND_TIMEOUT
     # Check often at first, to stop fast decompression bombs early, then back
     # off, to keep the cost of walking big output directories low.
     check_interval = SIZE_CHECK_INTERVAL / 16
+    # time the last size check took, walking huge output trees can be slow
+    check_duration = 0.0
     while True:
         timeout = max(deadline - time.monotonic(), 0)
-        if size_limit is not None:
-            timeout = min(timeout, check_interval)
+        if extraction is not None:
+            timeout = min(timeout, max(check_interval, 10 * check_duration))
             check_interval = min(check_interval * 2, SIZE_CHECK_INTERVAL)
         try:
             return proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             pass
 
-        if size_limit is not None:
-            output_size = get_dir_size(outdir)
-            if size_limit.is_exceeded(output_size):
+        if extraction is not None:
+            check_start = time.monotonic()
+            extraction.update()
+            check_duration = time.monotonic() - check_start
+            if extraction.limit.is_exceeded():
                 proc.kill()
                 proc.communicate()
-                error_report = size_limit.make_report(output_size)
+                error_report = extraction.limit.make_report()
                 logger.error(
                     "Maximum extracted size exceeded, extract command killed",
                     command=command,

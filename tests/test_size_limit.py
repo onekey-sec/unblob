@@ -5,7 +5,11 @@ import pytest
 
 from unblob.models import ExtractError, ExtractResult
 from unblob.report import ExtractionProblem, MaxExtractedSizeExceededReport
-from unblob.size_limit import ExtractedSizeLimit, get_active_limit, get_dir_size
+from unblob.size_limit import (
+    ExtractedSizeLimit,
+    get_active_extraction,
+    get_dir_size,
+)
 
 
 def test_get_dir_size(tmp_path: Path):
@@ -99,16 +103,19 @@ def test_limit_accounts_output_of_failed_extraction(tmp_path: Path):
 
 def test_limit_is_active_only_during_extraction(tmp_path: Path):
     limit = ExtractedSizeLimit(100)
-    active_limits = []
+    active_extractions = []
 
     def extractor(outdir: Path):
         del outdir
-        active_limits.append(get_active_limit())
+        active_extractions.append(get_active_extraction())
 
     limit.extract(tmp_path / "out", extractor, tmp_path / "out")
 
-    assert active_limits == [limit]
-    assert get_active_limit() is None
+    [extraction] = active_extractions
+    assert extraction is not None
+    assert extraction.limit is limit
+    assert extraction.extract_dir == tmp_path / "out"
+    assert get_active_extraction() is None
 
 
 def test_limit_is_shared_with_forked_processes():
