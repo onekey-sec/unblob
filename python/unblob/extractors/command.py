@@ -1,5 +1,6 @@
 import shlex
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ from unblob.report import (
     ExtractorDependencyNotFoundReport,
     ExtractorTimedOut,
 )
+from unblob.size_limit import ExtractedSizeLimit, get_active_limit, get_dir_size
 
 if TYPE_CHECKING:
     import io
@@ -18,6 +20,10 @@ if TYPE_CHECKING:
 # value that is high enough not to block long running execution such as extraction of large
 # disk images, but small enough to make sure unblob finish its execution at some point.
 COMMAND_TIMEOUT = 12 * 60 * 60
+
+# how often (at most) the output size of a running command is checked against
+# the maximum extracted size
+SIZE_CHECK_INTERVAL = 1.0
 
 logger = get_logger()
 
@@ -49,19 +55,16 @@ class Command(Extractor):
                 stdout_file = (outdir / self._stdout).open(mode="wb", buffering=0)
                 cleanup = stdout_file.close
 
-            res = subprocess.run(
-                cmd,
-                stdout=stdout_file,
-                stderr=subprocess.PIPE,
-                timeout=COMMAND_TIMEOUT,
-                check=False,
-            )
-            if res.returncode != 0:
+            with subprocess.Popen(
+                cmd, stdout=stdout_file, stderr=subprocess.PIPE
+            ) as proc:
+                stdout, stderr = _communicate(proc, command, outdir, get_active_limit())
+            if proc.returncode != 0:
                 error_report = ExtractCommandFailedReport(
                     command=command,
-                    stdout=res.stdout,
-                    stderr=res.stderr,
-                    exit_code=res.returncode,
+                    stdout=stdout or b"",
+                    stderr=stderr or b"",
+                    exit_code=proc.returncode,
                 )
 
                 logger.error("Extract command failed", **error_report.model_dump())
@@ -100,6 +103,51 @@ class Command(Extractor):
 
     def get_dependencies(self) -> list[str]:
         return [self._executable]
+
+
+def _communicate(
+    proc: subprocess.Popen,
+    command: str,
+    outdir: Path,
+    size_limit: ExtractedSizeLimit | None,
+) -> tuple[bytes | None, bytes | None]:
+    """Wait for the command to finish, like ``subprocess.run`` does.
+
+    With a maximum extracted size in effect, the size of ``outdir`` is checked
+    periodically, and the command is killed once its output would make the
+    total extracted size exceed the limit.
+    """
+    deadline = time.monotonic() + COMMAND_TIMEOUT
+    # Check often at first, to stop fast decompression bombs early, then back
+    # off, to keep the cost of walking big output directories low.
+    check_interval = SIZE_CHECK_INTERVAL / 16
+    while True:
+        timeout = max(deadline - time.monotonic(), 0)
+        if size_limit is not None:
+            timeout = min(timeout, check_interval)
+            check_interval = min(check_interval * 2, SIZE_CHECK_INTERVAL)
+        try:
+            return proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
+
+        if size_limit is not None:
+            output_size = get_dir_size(outdir)
+            if size_limit.is_exceeded(output_size):
+                proc.kill()
+                proc.communicate()
+                error_report = size_limit.make_report(output_size)
+                logger.error(
+                    "Maximum extracted size exceeded, extract command killed",
+                    command=command,
+                    **error_report.model_dump(),
+                )
+                raise ExtractError(error_report)
+
+        if time.monotonic() >= deadline:
+            proc.kill()
+            proc.communicate()
+            raise subprocess.TimeoutExpired(command, COMMAND_TIMEOUT)
 
 
 class MultiFileCommand(DirectoryExtractor):

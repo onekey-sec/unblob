@@ -154,6 +154,7 @@ Options:
   -P, --plugins-path PATH         Load plugins from the provided path.
   -S, --skip-magic TEXT           Skip files with a given magic prefix.
   -p, --process-num INTEGER       Number of parallel worker processes (default: CPU count).
+  --max-extracted-size SIZE       Stop extracting after this many bytes (default: 100G; 0 = off).
   --report PATH                   Write a JSON metadata report to this file.
   -k, --keep-extracted-chunks     Keep extracted chunks on disk.
   --delete-extracted-files TEXT   Delete intermediate files after extraction.

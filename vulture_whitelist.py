@@ -53,6 +53,7 @@ SingleFile
 
 sys.breakpointhook
 cli.cli.context_class
+cli.ByteSize.convert
 
 unblob.plugins.hookimpl
 File.from_bytes

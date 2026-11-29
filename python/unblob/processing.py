@@ -48,11 +48,13 @@ from .report import (
     StatReport,
     UnknownError,
 )
+from .size_limit import ExtractedSizeLimit
 from .ui import NullProgressReporter, ProgressReporter
 
 logger = get_logger()
 
 DEFAULT_DEPTH = 10
+DEFAULT_MAX_EXTRACTED_SIZE = 100 * 1024**3  # 100 GiB
 DEFAULT_PROCESS_NUM = multiprocessing.cpu_count()
 DEFAULT_SKIP_MAGIC = (
     "Audio file with ID3",
@@ -106,6 +108,8 @@ class ExtractionConfig:
     randomness_depth: int
     randomness_plot: bool = False
     max_depth: int = DEFAULT_DEPTH
+    # upper limit for the total size of files extracted from one input file, 0 disables it
+    max_extracted_size: int = DEFAULT_MAX_EXTRACTED_SIZE
     skip_magic: Iterable[str] = DEFAULT_SKIP_MAGIC
     skip_extension: Iterable[str] = DEFAULT_SKIP_EXTENSION
     skip_extraction: bool = False
@@ -262,6 +266,8 @@ class Processor:
         # accuracy by no shadowing rules.
         self._get_magic = magic.Magic(keep_going=True).from_file
         self._get_mime_type = magic.Magic(mime=True).from_file
+        # shared by all worker processes, as they are forked after this point
+        self._size_limit = ExtractedSizeLimit(config.max_extracted_size)
 
     def process_task(self, task: Task) -> TaskResult:
         result = TaskResult(task=task)
@@ -290,7 +296,7 @@ class Processor:
 
         if stat_report.is_dir:
             if not task.is_multi_file:
-                _DirectoryTask(self._config, task, result).process()
+                _DirectoryTask(self._config, task, result, self._size_limit).process()
             return
 
         if not stat_report.is_file:
@@ -330,7 +336,9 @@ class Processor:
             )
             return
 
-        _FileTask(self._config, task, stat_report.size, result).process()
+        _FileTask(
+            self._config, task, stat_report.size, result, self._size_limit
+        ).process()
 
 
 class DirectoryProcessingError(Exception):
@@ -341,10 +349,17 @@ class DirectoryProcessingError(Exception):
 
 
 class _DirectoryTask:
-    def __init__(self, config: ExtractionConfig, dir_task: Task, result: TaskResult):
+    def __init__(
+        self,
+        config: ExtractionConfig,
+        dir_task: Task,
+        result: TaskResult,
+        size_limit: ExtractedSizeLimit,
+    ):
         self.config = config
         self.dir_task = dir_task
         self.result = result
+        self.size_limit = size_limit
 
     def process(self):
         logger.debug("Processing directory", path=self.dir_task.path)
@@ -444,7 +459,9 @@ class _DirectoryTask:
 
         extraction_reports = []
         try:
-            if result := multi_file.extract(extract_dir):
+            if result := self.size_limit.extract(
+                extract_dir, multi_file.extract, extract_dir
+            ):
                 extraction_reports.extend(result.reports)
         except ExtractError as e:
             extraction_reports.extend(e.reports)
@@ -524,11 +541,13 @@ class _FileTask:
         task: Task,
         size: int,
         result: TaskResult,
+        size_limit: ExtractedSizeLimit,
     ):
         self.config = config
         self.task = task
         self.size = size
         self.result = result
+        self.size_limit = size_limit
 
     def process(self):
         logger.debug("Processing file", path=self.task.path, size=self.size)
@@ -672,7 +691,9 @@ class _FileTask:
 
         extraction_reports = []
         try:
-            if result := chunk.extract(carved_path, extract_dir):
+            if result := self.size_limit.extract(
+                extract_dir, chunk.extract, carved_path, extract_dir
+            ):
                 extraction_reports.extend(result.reports)
 
             extraction_successful = not any(

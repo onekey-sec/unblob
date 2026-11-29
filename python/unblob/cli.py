@@ -33,6 +33,7 @@ from .handlers import BUILTIN_DIR_HANDLERS, BUILTIN_HANDLERS
 from .logging import configure_logger
 from .processing import (
     DEFAULT_DEPTH,
+    DEFAULT_MAX_EXTRACTED_SIZE,
     DEFAULT_PROCESS_NUM,
     DEFAULT_SKIP_EXTENSION,
     DEFAULT_SKIP_MAGIC,
@@ -83,6 +84,27 @@ def _parse_delete_extracted_files(
         return (ExtractedFileDeletionMode.SELECTED, handlers)
 
     raise click.BadParameter("Use 'none', 'all', or 'selected:<handler1,handler2>'.")
+
+
+class ByteSize(click.ParamType):
+    """Size in bytes, optionally with a K, M, G or T suffix (binary multiples)."""
+
+    name = "size"
+    units = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
+    def convert(self, value, param, ctx) -> int:
+        if isinstance(value, int):
+            return value
+        match = re.fullmatch(r"\s*(\d+)\s*([KMGT]?)(?:I?B)?\s*", str(value).upper())
+        if not match:
+            self.fail(
+                f"{value!r} is not a size. Use a number of bytes, optionally "
+                "followed by K, M, G or T (e.g. 100G).",
+                param,
+                ctx,
+            )
+        number, unit = match.groups()
+        return int(number) * self.units[unit]
 
 
 def show_version(
@@ -300,6 +322,17 @@ class UnblobContext(click.Context):
     show_default=True,
 )
 @click.option(
+    "--max-extracted-size",
+    "max_extracted_size",
+    type=ByteSize(),
+    default=f"{DEFAULT_MAX_EXTRACTED_SIZE // 1024**3}G",
+    show_default=True,
+    help="""Maximum total size of the files extracted from FILE, as protection
+    against decompression bombs. Accepts K, M, G and T suffixes. Chunks are not
+    extracted anymore once the limit is reached, and running extractors are
+    stopped when they exceed it. 0 disables the limit.""",
+)
+@click.option(
     "--report",
     "report_file",
     type=click.Path(path_type=Path),
@@ -387,6 +420,7 @@ def cli(
     log_path: Path,
     force: bool,
     process_num: int,
+    max_extracted_size: int,
     depth: int,
     randomness_depth: int,
     skip_magic: Iterable[str],
@@ -423,6 +457,7 @@ def cli(
         extract_root=extract_root,
         force_extract=force,
         max_depth=depth,
+        max_extracted_size=max_extracted_size,
         randomness_depth=randomness_depth,
         randomness_plot=bool(verbose >= 3),
         skip_extraction=skip_extraction,

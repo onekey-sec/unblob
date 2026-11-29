@@ -135,6 +135,14 @@ class ExtractorTimedOut(ErrorReport):
     timeout: float
 
 
+class MaxExtractedSizeExceededReport(ErrorReport):
+    """Describes an extraction prevented or interrupted by the maximum extracted size."""
+
+    severity: Severity = Severity.ERROR
+    max_extracted_size: int
+    extracted_size: int
+
+
 class MaliciousSymlinkRemoved(ErrorReport):
     """Describes an error when malicious symlinks have been removed from disk."""
 
@@ -356,6 +364,7 @@ BUILTIN_REPORT_TYPES: tuple[type[Report], ...] = (
     ExtractorDependencyNotFoundReport,
     ExtractedFileDeletedReport,
     ExtractorTimedOut,
+    MaxExtractedSizeExceededReport,
     MaliciousSymlinkRemoved,
     MultiFileCollisionReport,
     StatReport,

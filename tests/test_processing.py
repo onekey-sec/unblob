@@ -1,3 +1,4 @@
+import io
 import platform
 import sys
 import zipfile
@@ -5,6 +6,7 @@ from collections.abc import Collection
 from pathlib import Path
 from statistics import mean
 from typing import TypeVar
+from unittest import mock
 
 import attrs
 import pytest
@@ -38,6 +40,7 @@ from unblob.report import (
     ExtractionSkippedReport,
     FileMagicReport,
     HashReport,
+    MaxExtractedSizeExceededReport,
     MultiFileCollisionReport,
     MultiFileReport,
     OutputDirectoryExistsReport,
@@ -506,6 +509,92 @@ def test_skip_extraction(
     )
 
 
+def make_nested_zip_bomb(path: Path, *, copies: int, inner_size: int):
+    """Write a small zip of zips, each inner zip holding ``inner_size`` zero bytes."""
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("zeros", bytes(inner_size))
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for i in range(copies):
+            zf.writestr(f"inner{i}.zip", inner.getvalue())
+
+
+def get_extracted_size(extract_root: Path) -> int:
+    return sum(
+        path.stat().st_size for path in extract_root.rglob("*") if path.is_file()
+    )
+
+
+@pytest.mark.parametrize("process_num", [1, 2])
+def test_max_extracted_size_stops_nested_extraction(
+    process_num: int, tmp_path: Path, extraction_config: ExtractionConfig
+):
+    copies = 8
+    inner_size = 1024 * 1024
+    max_extracted_size = 5 * inner_size // 2
+    input_file = tmp_path / "bomb.zip"
+    make_nested_zip_bomb(input_file, copies=copies, inner_size=inner_size)
+    assert input_file.stat().st_size < 64 * 1024
+
+    extraction_config.extract_root = tmp_path / "output"
+    extraction_config.max_extracted_size = max_extracted_size
+    extraction_config.process_num = process_num
+
+    process_result = process_file(extraction_config, input_file)
+
+    extracted_zeros = list(extraction_config.extract_root.rglob("zeros"))
+    assert 0 < len(extracted_zeros) < copies
+    # extractions running in parallel may each finish the chunk they started
+    assert (
+        get_extracted_size(extraction_config.extract_root)
+        <= max_extracted_size + process_num * inner_size
+    )
+
+    limit_reports = [
+        report
+        for report in process_result.errors
+        if isinstance(report, MaxExtractedSizeExceededReport)
+    ]
+    assert limit_reports
+    assert all(
+        report.max_extracted_size == max_extracted_size for report in limit_reports
+    )
+    # every inner zip is either extracted or reported as stopped by the limit
+    inner_zip_chunk_reports = [
+        chunk_report
+        for result in process_result.results
+        if result.task.path.name.startswith("inner")
+        for chunk_report in result.filter_reports(ChunkReport)
+    ]
+    assert len(inner_zip_chunk_reports) == copies
+    not_extracted = [
+        chunk_report
+        for chunk_report in inner_zip_chunk_reports
+        if any(
+            isinstance(report, MaxExtractedSizeExceededReport)
+            for report in chunk_report.extraction_reports
+        )
+    ]
+    assert len(not_extracted) >= copies - len(extracted_zeros)
+
+
+def test_max_extracted_size_disabled(
+    tmp_path: Path, extraction_config: ExtractionConfig
+):
+    copies = 4
+    inner_size = 1024 * 1024
+    input_file = tmp_path / "bomb.zip"
+    make_nested_zip_bomb(input_file, copies=copies, inner_size=inner_size)
+
+    extraction_config.extract_root = tmp_path / "output"
+    extraction_config.max_extracted_size = 0
+
+    process_result = process_file(extraction_config, input_file)
+
+    assert len(list(extraction_config.extract_root.rglob("zeros"))) == copies
+    assert not process_result.errors
+
+
 class ConcatenateExtractor(DirectoryExtractor):
     def extract(self, paths: list[Path], outdir: Path):
         outfile = outdir / "data"
@@ -874,3 +963,30 @@ def test_multi_file_calculate_exception(
     assert (directory / "test2.part0") in task_result_by_path
     assert (directory / "test2.part1") in task_result_by_path
     assert (directory / "other") in task_result_by_path
+
+
+def test_multi_file_max_extracted_size(
+    multi_volume_zip: Path,
+    multi_file_extraction_config: ExtractionConfig,
+    extraction_root: Path,
+):
+    # the zip extracts 6 files of 2 bytes, the multi-files are 6 and 4 bytes
+    multi_file_extraction_config.max_extracted_size = 14
+    process_result = process_file(multi_file_extraction_config, multi_volume_zip)
+    task_result_by_path = {r.task.path: r for r in process_result.results}
+
+    directory = extraction_root / "input_extract"
+    multi_file_reports = task_result_by_path[directory].filter_reports(MultiFileReport)
+
+    # the first multi-file goes over the limit, the second one is not extracted
+    assert len(multi_file_reports) == 2
+    for report in multi_file_reports:
+        assert report.extraction_reports == [
+            MaxExtractedSizeExceededReport.model_construct(
+                max_extracted_size=14, extracted_size=mock.ANY
+            )
+        ]
+    extracted = [
+        (directory / name).exists() for name in ("test_extract", "test2_extract")
+    ]
+    assert sorted(extracted) == [False, True]

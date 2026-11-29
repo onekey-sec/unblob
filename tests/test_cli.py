@@ -21,6 +21,7 @@ from unblob.models import (
 )
 from unblob.processing import (
     DEFAULT_DEPTH,
+    DEFAULT_MAX_EXTRACTED_SIZE,
     DEFAULT_PROCESS_NUM,
     DEFAULT_SKIP_EXTENSION,
     DEFAULT_SKIP_MAGIC,
@@ -492,6 +493,65 @@ def test_skip_extraction(
     assert process_file_mock.call_args.args[0].skip_extraction == skip_extraction, (
         fail_message
     )
+
+
+@pytest.mark.parametrize(
+    "args, expected_max_extracted_size",
+    [
+        pytest.param([], DEFAULT_MAX_EXTRACTED_SIZE, id="default"),
+        pytest.param(["--max-extracted-size", "0"], 0, id="disabled"),
+        pytest.param(["--max-extracted-size", "4096"], 4096, id="bytes"),
+        pytest.param(["--max-extracted-size", "10k"], 10 * 1024, id="kilobytes"),
+        pytest.param(["--max-extracted-size", "512M"], 512 * 1024**2, id="megabytes"),
+        pytest.param(["--max-extracted-size", "2GiB"], 2 * 1024**3, id="gibibytes"),
+        pytest.param(["--max-extracted-size", "1TB"], 1024**4, id="terabytes"),
+    ],
+)
+def test_max_extracted_size(
+    args: list[str], expected_max_extracted_size: int, tmp_path: Path
+):
+    runner = CliRunner()
+    in_path = (
+        Path(__file__).parent
+        / "integration"
+        / "archive"
+        / "zip"
+        / "regular"
+        / "__input__"
+        / "apple.zip"
+    )
+    params = [*args, "--extract-dir", str(tmp_path), str(in_path)]
+
+    process_file_mock = mock.MagicMock()
+    with mock.patch.object(unblob.cli, "process_file", process_file_mock):
+        result = runner.invoke(unblob.cli.cli, params)
+
+    assert result.exit_code == 0
+    process_file_mock.assert_called_once()
+    config = process_file_mock.call_args.args[0]
+    assert config.max_extracted_size == expected_max_extracted_size
+
+
+@pytest.mark.parametrize("value", ["-1", "1.5G", "10X", "lots"])
+def test_max_extracted_size_invalid(value: str, tmp_path: Path):
+    runner = CliRunner()
+    in_path = tmp_path / "input"
+    in_path.write_bytes(b"input")
+    params = [
+        "--max-extracted-size",
+        value,
+        "--extract-dir",
+        str(tmp_path),
+        str(in_path),
+    ]
+
+    process_file_mock = mock.MagicMock()
+    with mock.patch.object(unblob.cli, "process_file", process_file_mock):
+        result = runner.invoke(unblob.cli.cli, params)
+
+    assert result.exit_code == 2
+    assert "is not a size" in result.output
+    process_file_mock.assert_not_called()
 
 
 @pytest.mark.parametrize(

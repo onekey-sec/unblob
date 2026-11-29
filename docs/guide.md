@@ -205,6 +205,33 @@ $ tree .
 Here gzip has been extracted, but we skipped the tar extraction, so no other
 files have been extracted further.
 
+### Limit the extracted size
+
+A small file can expand to a huge amount of data when extracted, either on
+purpose (zip bombs, archives nested in archives) or by accident (large, mostly
+empty disk images). To avoid filling up the disk, unblob stops extracting once
+the extractors have written `--max-extracted-size` bytes (100 GiB by default)
+for one input file. The limit covers every level of nested extraction:
+
+- chunks found after the limit is reached are not extracted,
+- external extractors (e.g. `7z`, `unar`, `zstd`) are stopped when their output
+  would go over the limit.
+
+Every chunk affected by the limit gets a `MaxExtractedSizeExceededReport` in
+the report, and unblob exits with a non-zero status. Accepted values are a
+number of bytes with an optional `K`, `M`, `G` or `T` suffix, `0` disables the
+limit:
+
+```console
+unblob --max-extracted-size 10G firmware.bin
+```
+
+The limit is enforced on a best effort basis: extractors running in parallel
+may each go a bit over it before they are stopped, and extractors implemented
+in Python are only checked after they finish. If you process untrusted files,
+it is a good idea to also extract them to a separate volume or a directory with
+a disk quota.
+
 ## Full Command line interface
 
 ```
@@ -241,6 +268,13 @@ Options:
   -p, --process-num INTEGER RANGE
                                   Number of worker processes to process files
                                   parallelly.  [default: 12; x>=1]
+  --max-extracted-size SIZE       Maximum total size of the files extracted
+                                  from FILE, as protection against
+                                  decompression bombs. Accepts K, M, G and T
+                                  suffixes. Chunks are not extracted anymore
+                                  once the limit is reached, and running
+                                  extractors are stopped when they exceed it.
+                                  0 disables the limit.  [default: 100G]
   --report PATH                   File to store metadata generated during the
                                   extraction process (in JSON format).
   -k, --keep-extracted-chunks     Keep extracted chunks
