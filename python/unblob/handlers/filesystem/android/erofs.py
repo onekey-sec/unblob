@@ -76,11 +76,7 @@ class EROFSHandler(StructHandler):
             snull(header.volume_name).decode("utf-8")
         except UnicodeDecodeError:
             return False
-        return (
-            header.block_count >= 1
-            and header.build_time > 0
-            and header.block_size_bs >= 9
-        )
+        return header.block_count >= 1 and header.block_size_bs >= 9
 
     def calculate_chunk(self, file: File, start_offset: int) -> ValidChunk | None:
         file.seek(start_offset + SUPERBLOCK_OFFSET, io.SEEK_SET)
