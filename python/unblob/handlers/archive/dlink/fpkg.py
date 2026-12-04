@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from unblob.file_utils import Endian, FileSystem, InvalidInputFormat, StructParser
 from unblob.models import (
     Extractor,
+    ExtractResult,
     File,
     Handler,
     HandlerDoc,
@@ -128,7 +129,7 @@ class FPKGParser:
 
 
 class FPKGExtractor(Extractor):
-    def extract(self, inpath: Path, outdir: Path):
+    def extract(self, inpath: Path, outdir: Path) -> ExtractResult:
         fs = FileSystem(outdir)
         with File.from_path(inpath) as file:
             parser = FPKGParser(file)
@@ -136,6 +137,7 @@ class FPKGExtractor(Extractor):
                 fs.carve(
                     Path(entry.filename), file, entry.start_offset, entry.file_size
                 )
+        return ExtractResult(reports=fs.problems)
 
 
 class FPKGHandler(Handler):

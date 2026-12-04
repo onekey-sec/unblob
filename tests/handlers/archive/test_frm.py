@@ -3,6 +3,7 @@ from pathlib import Path
 
 from unblob.file_utils import File
 from unblob.handlers.archive.moxa.frm import MoxaFRMExtractor, MoxaFRMHandler
+from unblob.report import PathTraversalProblem
 from unblob.testing import unhex
 
 FILE_CONTENTS = unhex(
@@ -35,7 +36,7 @@ CONTENT = b"GOOD"
 TRAILING = b"SECRETFW"
 
 
-def build_frm(file_length: int) -> bytes:
+def build_frm(file_length: int, name: bytes = b"data.bin") -> bytes:
     """Build an FRM with one file at the very end of its FILESYSTEM section, then trailing bytes."""
     fs_header = (
         b"device".ljust(32, b"\x00")
@@ -57,7 +58,7 @@ def build_frm(file_length: int) -> bytes:
 
     data_offset = len(fs_header) + 64  # content sits right after the file table
     file_entry = (
-        b"data.bin".ljust(48, b"\x00")
+        name.ljust(48, b"\x00")
         + b"\x00" * 8  # unknown
         + struct.pack("<I", file_length)
         + struct.pack("<I", data_offset)
@@ -91,3 +92,16 @@ def test_extract_bounds_file_to_section(tmp_path: Path):
     extracted = (tmp_path / "data.bin").read_bytes()
     assert extracted == CONTENT
     assert TRAILING not in extracted
+
+
+def test_extract_reports_path_traversal(tmp_path: Path):
+    inpath = tmp_path / "escape.frm"
+    inpath.write_bytes(build_frm(file_length=len(CONTENT), name=b"../escaped.bin"))
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    result = MoxaFRMExtractor().extract(inpath, outdir)
+
+    assert result is not None
+    assert [type(report) for report in result.reports] == [PathTraversalProblem]
+    assert not (tmp_path / "escaped.bin").exists()

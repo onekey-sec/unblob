@@ -7,6 +7,7 @@ from pathlib import Path, PureWindowsPath
 from unblob.file_utils import Endian, File, FileSystem, InvalidInputFormat, StructParser
 from unblob.models import (
     Extractor,
+    ExtractResult,
     HandlerDoc,
     HandlerType,
     HexString,
@@ -43,7 +44,7 @@ class DeafBeadExtractor(Extractor):
     def __init__(self):
         self._struct_parser = StructParser(C_DEFINITIONS)
 
-    def extract(self, inpath: Path, outdir: Path):
+    def extract(self, inpath: Path, outdir: Path) -> ExtractResult:
         fs = FileSystem(outdir)
         with File.from_path(inpath) as file:
             file.seek(HEADER_LEN)
@@ -53,6 +54,7 @@ class DeafBeadExtractor(Extractor):
                     self._handle_dir(file, fs)
                 elif magic == FILE_MAGIC:
                     self._handle_file(file, fs)
+        return ExtractResult(reports=fs.problems)
 
     def _handle_dir(self, file: File, fs: FileSystem):
         dir_header = self._struct_parser.parse("deafbead_dir_t", file, Endian.LITTLE)
