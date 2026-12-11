@@ -81,7 +81,7 @@ class Sandbox:
 
         if exception:
             raise exception
-        return result  # pyright: ignore[reportReturnType]
+        return result  # ty: ignore[invalid-explicit-return]
 
     def _try_enter_sandbox(self):
         try:

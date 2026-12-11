@@ -71,9 +71,9 @@ class File(mmap.mmap):
             m.madvise(mmap.MADV_SEQUENTIAL)
             return m
 
-    def seek(self, pos: int, whence: int = os.SEEK_SET) -> int:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def seek(self, pos: int, whence: int = os.SEEK_SET) -> int:  # ty: ignore[incompatible-method-override]
         try:
-            super().seek(pos, whence)  # pyright: ignore[reportArgumentType]
+            super().seek(pos, whence)  # ty: ignore[invalid-argument-type]
         except ValueError as e:
             raise SeekError from e
         return self.tell()
