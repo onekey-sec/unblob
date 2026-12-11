@@ -5,7 +5,7 @@ import lzma
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 import zstandard
 
@@ -377,9 +377,9 @@ class RPMExtractor(Extractor):
             case "bzip2":
                 return bz2.BZ2File(file, mode="rb")  # pyright: ignore[reportArgumentType]
             case "xz" | "lzma":
-                return lzma.LZMAFile(file, mode="rb")  # pyright: ignore[reportArgumentType]
+                return lzma.LZMAFile(cast("BinaryIO", file), mode="rb")
             case "zstd":
-                return zstandard.open(file, mode="rb")  # pyright: ignore[reportArgumentType]
+                return zstandard.open(cast("BinaryIO", file), mode="rb")
             case "none":
                 return file
         raise InvalidInputFormat(f"Unsupported RPM payload compressor: {compressor}")

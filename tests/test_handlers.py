@@ -53,6 +53,9 @@ def test_handler_docs_have_unique_names():
     assert duplicated_names == [], f"Duplicate handler doc names: {duplicated_names}"
 
 
+HANDLERS_PACKAGE_PATH = Path(handlers.__file__).parent
+
+
 @pytest.mark.parametrize(
     "input_dir, output_dir", gather_integration_tests(TEST_DATA_PATH)
 )
@@ -79,7 +82,7 @@ def test_all_handlers(
     if junit_xmlpath:
         passthrough += [
             # junit reports are written to the argument of --junit-xml
-            AccessFS.read_write(junit_xmlpath)  # type: ignore
+            AccessFS.read_write(junit_xmlpath)
         ]
 
     sandbox = Sandbox(extraction_config, log_path, report_file, passthrough)

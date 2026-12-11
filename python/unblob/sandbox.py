@@ -80,8 +80,8 @@ class Sandbox:
         thread.join()
 
         if exception:
-            raise exception  # pyright: ignore[reportGeneralTypeIssues]
-        return result  # pyright: ignore[reportReturnType]
+            raise exception
+        return result  # ty: ignore[invalid-explicit-return]
 
     def _try_enter_sandbox(self):
         try:

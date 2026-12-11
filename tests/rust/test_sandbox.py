@@ -118,7 +118,7 @@ def test_read_sandboxing(request: pytest.FixtureRequest, sandbox_path: Path):  #
                 with pytest.raises(PermissionError):
                     assert path.open("r+")
                 with pytest.raises(PermissionError):
-                    assert path.unlink()
+                    path.unlink()
             elif path.is_dir():
                 with pytest.raises(PermissionError):
                     path.rmdir()
