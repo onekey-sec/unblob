@@ -65,6 +65,7 @@
     | [`NUTTX CROMFS`](#nuttx-cromfs) | FILESYSTEM | :octicons-check-16: |
     | [`PAR2 (MULTI-VOLUME)`](#par2-multi-volume) | ARCHIVE | :octicons-check-16: |
     | [`PARTCLONE`](#partclone) | ARCHIVE | :octicons-check-16: |
+    | [`PE`](#pe) | EXECUTABLE | :octicons-alert-fill-12: |
     | [`PNG`](#png) | MEDIA | :octicons-alert-fill-12: |
     | [`QCA LZMA`](#qca-lzma) | COMPRESSION | :octicons-check-16: |
     | [`QNAP NAS`](#qnap-nas) | ARCHIVE | :octicons-check-16: |
@@ -1182,6 +1183,28 @@
 
         - [Partclone GitHub Repository](https://github.com/Thomas-Tsai/partclone){ target="_blank" }
         - [Clonezilla Official Documentation](https://clonezilla.org/){ target="_blank" }
+## PE
+
+!!! warning "Partially supported"
+
+    === "Description"
+
+        PE (Portable Executable) is the executable file format of Windows and UEFI.
+
+        ---
+
+        - **Handler type:** Executable
+        - **Vendor:** Microsoft
+
+    === "References"
+
+        - [PE Format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format){ target="_blank" }
+        - [NSIS firstheader definition (fileform.h, v3.11)](https://github.com/kichik/nsis/blob/v311/Source/exehead/fileform.h){ target="_blank" }
+        - [UPX packheader definition (packhead.cpp, v4.2.2)](https://github.com/upx/upx/blob/v4.2.2/src/packhead.cpp){ target="_blank" }
+
+    === "Limitations"
+
+        - Only NSIS and UPX are recognised.
 ## PNG
 
 !!! warning "Partially supported"
