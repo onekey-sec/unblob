@@ -27,7 +27,7 @@ from .report import (
     SpecialFileExtractionProblem,
 )
 
-DEFAULT_BUFSIZE = shutil.COPY_BUFSIZE  # type: ignore
+DEFAULT_BUFSIZE = shutil.COPY_BUFSIZE
 logger = get_logger()
 
 

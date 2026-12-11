@@ -45,14 +45,14 @@ class Queue(JoinableQueue):
 
         Based on ``multiprocessing.JoinableQueue.join``.
         """
-        with self._cond:  # type: ignore
-            return self._unfinished_tasks._semlock._is_zero()  # type: ignore  # noqa: SLF001
+        with self._cond:
+            return self._unfinished_tasks._semlock._is_zero()  # noqa: SLF001
 
 
 class ResultQueue(SimpleQueue):
     @property
     def reader(self) -> multiprocessing.connection.Connection:
-        return self._reader  # type: ignore
+        return self._reader
 
 
 class _Sentinel:

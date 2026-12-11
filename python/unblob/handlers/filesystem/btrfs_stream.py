@@ -552,7 +552,7 @@ class BTRFSParser:
         src_offset = command.clone_offset.value
         with fs.open(src_path, "rb+") as src, fs.open(dst_path, "rb+") as dst:
             dst.seek(dst_offset, io.SEEK_SET)
-            for chunk in iterate_file(src, src_offset, src_len):  # pyright: ignore[reportArgumentType]
+            for chunk in iterate_file(src, src_offset, src_len):
                 dst.write(chunk)
 
 

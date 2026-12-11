@@ -79,7 +79,7 @@ def test_all_handlers(
     if junit_xmlpath:
         passthrough += [
             # junit reports are written to the argument of --junit-xml
-            AccessFS.read_write(junit_xmlpath)  # type: ignore
+            AccessFS.read_write(junit_xmlpath)
         ]
 
     sandbox = Sandbox(extraction_config, log_path, report_file, passthrough)
