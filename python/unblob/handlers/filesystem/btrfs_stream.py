@@ -324,7 +324,7 @@ class BTRFSParser:
         stream = io.BytesIO(data)
         total_len = self._struct_parser.parse(
             "btrfs_lzo_header_t",
-            stream,  # pyright: ignore[reportArgumentType]
+            stream.read(4),
             Endian.LITTLE,
         ).total_len
         decompressed = []
@@ -336,7 +336,7 @@ class BTRFSParser:
                 continue
             seg_len = self._struct_parser.parse(
                 "btrfs_lzo_segment_t",
-                stream,  # pyright: ignore[reportArgumentType]
+                stream.read(4),
                 Endian.LITTLE,
             ).seg_len
             decompressed.append(

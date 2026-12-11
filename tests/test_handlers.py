@@ -53,6 +53,9 @@ def test_handler_docs_have_unique_names():
     assert duplicated_names == [], f"Duplicate handler doc names: {duplicated_names}"
 
 
+HANDLERS_PACKAGE_PATH = Path(handlers.__file__).parent
+
+
 @pytest.mark.parametrize(
     "input_dir, output_dir", gather_integration_tests(TEST_DATA_PATH)
 )
