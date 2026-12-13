@@ -12,13 +12,18 @@ from unblob.testing import find_chunks
 EOCD_SIGNATURE = b"PK\x05\x06"
 CD_FILE_HEADER_SIZE = 46
 CD_FLAGS_OFFSET = 8
+CD_COMMENT_LENGTH_OFFSET = 32
 
 handler = ZIPHandler()
 
 
-def build_zip(comment: bytes, entries: int = 3) -> bytes:
+def build_zip(comment: bytes, entries: int = 3, *, use_zip64: bool = False) -> bytes:
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+    count_limit = 0 if use_zip64 else zipfile.ZIP_FILECOUNT_LIMIT
+    with (
+        patch.object(zipfile, "ZIP_FILECOUNT_LIMIT", count_limit),
+        zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive,
+    ):
         for index in range(entries):
             info = zipfile.ZipInfo(f"file{index}.txt")
             info.comment = comment
@@ -143,15 +148,6 @@ def test_invalid_zip64_record(signature: bytes, field_offset: int, value: int):
     assert find_chunks(ZIPHandler, bytes(zip64)) == []
 
 
-def test_zip64_checks_entry_count_before_encryption_scan():
-    # The encryption scan stops after the first entry, before the missing second one.
-    zip64 = build_zip64()
-    first = central_directory_offset(bytes(zip64))
-    zip64[first + CD_FLAGS_OFFSET] = handler.ENCRYPTED_FLAG
-    zip64[zip64.index(b"PK\x06\x06") + 32] = 2
-    assert find_chunks(ZIPHandler, bytes(zip64)) == []
-
-
 def test_zip64_extensible_data():
     zip64 = build_zip64()
     extra = struct.pack("<HI", 0x1234, 1) + b"x"
@@ -162,3 +158,77 @@ def test_zip64_extensible_data():
 
     del zip64[locator + len(extra) - 1]
     assert find_chunks(ZIPHandler, bytes(zip64)) == []
+
+
+@pytest.mark.parametrize("use_zip64", [False, True], ids=["zip", "zip64"])
+@pytest.mark.parametrize(
+    "decoy_count",
+    [
+        pytest.param(1, id="entry-comment-overrun"),
+        pytest.param(2, id="count-too-large"),
+    ],
+)
+def test_skip_decoy_eocd_in_entry_comment(use_zip64: bool, decoy_count: int):
+    # The decoy is an ordinary EOCD in both formats. Its directory fits one
+    # header but ends just before the entry comment containing the decoy.
+    single = build_zip(b"", entries=1)
+    decoy = bytearray(single[single.rindex(EOCD_SIGNATURE) :])
+    struct.pack_into("<HH", decoy, 8, decoy_count, decoy_count)
+
+    content = build_zip(bytes(decoy), entries=1, use_zip64=use_zip64)
+    assert find_chunks(ZIPHandler, content) == [(0, len(content))]
+
+
+@pytest.mark.parametrize("use_zip64", [False, True], ids=["zip", "zip64"])
+@pytest.mark.parametrize(
+    "actual_count, declared_count",
+    [
+        pytest.param(1, 2, id="impossible-entry-count"),
+        pytest.param(2, 1, id="uncounted-entry"),
+    ],
+)
+def test_rejects_incorrect_entry_count_with_encrypted_first_entry(
+    use_zip64: bool, actual_count: int, declared_count: int
+):
+    content = build_zip(b"", entries=actual_count, use_zip64=use_zip64)
+    first = central_directory_offset(content)
+    archive = bytearray(set_entry_flags(content, first, handler.ENCRYPTED_FLAG))
+
+    if use_zip64:
+        counts_offset = archive.index(b"PK\x06\x06") + 24
+        struct.pack_into("<QQ", archive, counts_offset, declared_count, declared_count)
+    else:
+        counts_offset = archive.rindex(EOCD_SIGNATURE) + 8
+        struct.pack_into("<HH", archive, counts_offset, declared_count, declared_count)
+    assert find_chunks(ZIPHandler, bytes(archive)) == []
+
+
+@pytest.mark.parametrize("use_zip64", [False, True], ids=["zip", "zip64"])
+@pytest.mark.parametrize(
+    "field_offset, value",
+    [
+        pytest.param(0, 0, id="invalid-signature"),
+        pytest.param(CD_COMMENT_LENGTH_OFFSET, 1, id="comment-past-directory"),
+    ],
+)
+def test_rejects_invalid_second_header_after_encrypted_entry(
+    use_zip64: bool, field_offset: int, value: int
+):
+    content = build_zip(b"", entries=2, use_zip64=use_zip64)
+    first = central_directory_offset(content)
+    second = first + CD_FILE_HEADER_SIZE + len("file0.txt")
+    archive = bytearray(set_entry_flags(content, first, handler.ENCRYPTED_FLAG))
+    archive[second + field_offset] = value
+    assert find_chunks(ZIPHandler, bytes(archive)) == []
+
+
+@pytest.mark.parametrize("use_zip64", [False, True], ids=["zip", "zip64"])
+def test_directory_with_digital_signature(use_zip64: bool):
+    signature = struct.pack("<IH", 0x05054B50, 64) + bytes(64)
+    content = build_zip(signature, entries=1, use_zip64=use_zip64)
+    # Exclude the signature from the entry comment but keep it in the directory.
+    signed = bytearray(content)
+    struct.pack_into(
+        "<H", signed, central_directory_offset(content) + CD_COMMENT_LENGTH_OFFSET, 0
+    )
+    assert find_chunks(ZIPHandler, bytes(signed)) == [(0, len(signed))]

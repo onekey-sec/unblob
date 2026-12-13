@@ -79,7 +79,7 @@ class ZIPHandler(StructHandler):
             uint32 disk_number_with_cd;
             uint64 total_entries_disk;
             uint64 total_entries;
-            uint64 size_of_cd;
+            uint64 central_directory_size;
             uint64 offset_of_cd;
         } zip64_end_of_central_directory_t;
 
@@ -113,30 +113,40 @@ class ZIPHandler(StructHandler):
     ZIP64_EOCD_SIGNATURE = 0x06064B50
     ZIP64_EOCD_LOCATOR_HEADER = 0x07064B50
 
-    def has_encrypted_files(
-        self,
-        file: File,
-        start_offset: int,
-        end_of_central_directory,
-    ) -> bool:
-        file.seek(start_offset + end_of_central_directory.offset_of_cd, io.SEEK_SET)
-        for _ in range(end_of_central_directory.total_entries):
-            file_header = self.cparser_le.partial_cd_file_header_t(file)
+    def _scan_central_directory(self, file: File, start_offset: int, eocd) -> bool:
+        header_type = self.cparser_le.partial_cd_file_header_t
+        # Reserve every fixed header before consuming variable-length fields.
+        remaining = eocd.central_directory_size - eocd.total_entries * header_type.size
+        if remaining < 0:
+            raise InvalidInputFormat("Too many entries for ZIP central directory.")
+        encrypted = False
+        file.seek(start_offset + eocd.offset_of_cd, io.SEEK_SET)
+        for _ in range(eocd.total_entries):
+            file_header = header_type(file)
             if file_header.magic != self.CD_FILE_HEADER:
                 raise InvalidInputFormat(
                     "Invalid central directory file header in ZIP chunk."
                 )
-            # see https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT section 4.3.12
-            # the fixed part is followed by the file name, the extra field and the file comment
-            file.seek(
+            variable_size = (
                 file_header.file_name_length
                 + file_header.extra_field_length
-                + file_header.file_comment_length,
-                io.SEEK_CUR,
+                + file_header.file_comment_length
             )
+            if variable_size > remaining:
+                raise InvalidInputFormat("ZIP entry exceeds the central directory.")
+            remaining -= variable_size
+            file.seek(variable_size, io.SEEK_CUR)
             if file_header.flags & self.ENCRYPTED_FLAG:
-                return True
-        return False
+                encrypted = True
+
+        # APPNOTE 6.3.10 §4.3.12 allows a digital signature after the entries,
+        # but another file header means the declared count was too small.
+        if (
+            remaining >= header_type.size
+            and self.cparser_le.uint32(file) == self.CD_FILE_HEADER
+        ):
+            raise InvalidInputFormat("Uncounted entry in ZIP central directory.")
+        return encrypted
 
     def get_zip64_eocd(self, file: File, start_offset: int, offset: int):
         # The ZIP64 locator immediately precedes the ordinary EOCD even when
@@ -163,11 +173,8 @@ class ZIPHandler(StructHandler):
         # The record size excludes the signature and size field (12 bytes).
         if zip64_offset + 12 + zip64_eocd.size_of_eocd_record != locator_offset:
             return None
-        cd_end = zip64_eocd.offset_of_cd + zip64_eocd.size_of_cd
+        cd_end = zip64_eocd.offset_of_cd + zip64_eocd.central_directory_size
         if cd_end != locator.offset_of_zip64_eocd:
-            return None
-        header_size = self.cparser_le.partial_cd_file_header_t.size
-        if zip64_eocd.total_entries * header_size > zip64_eocd.size_of_cd:
             return None
         return zip64_eocd
 
@@ -179,17 +186,21 @@ class ZIPHandler(StructHandler):
             file.seek(offset, io.SEEK_SET)
             eocd = self.parse_header(file)
             end_offset = file.tell()
-            if start_offset + eocd.offset_of_cd + eocd.central_directory_size == offset:
-                break
+            if start_offset + eocd.offset_of_cd + eocd.central_directory_size != offset:
+                eocd = self.get_zip64_eocd(file, start_offset, offset)
+                if eocd is None:
+                    continue
 
-            zip64_eocd = self.get_zip64_eocd(file, start_offset, offset)
-            if zip64_eocd is not None:
-                eocd = zip64_eocd
-                break
+            try:
+                has_encrypted_files = self._scan_central_directory(
+                    file, start_offset, eocd
+                )
+            except InvalidInputFormat:
+                continue
+            break
         else:
-            raise InvalidInputFormat("Missing EOCD record header in ZIP chunk.")
+            raise InvalidInputFormat("No valid central directory in ZIP chunk.")
 
-        has_encrypted_files = self.has_encrypted_files(file, start_offset, eocd)
         return ValidChunk(
             start_offset=start_offset,
             end_offset=end_offset,
