@@ -65,7 +65,7 @@ class ZIPHandler(StructHandler):
         {
             uint32 signature;
             uint32 disk_number;
-            uint64 offset_of_cd;
+            uint64 offset_of_zip64_eocd;
             uint32 total_disk;
         } zip64_end_of_central_directory_locator_t;
 
@@ -138,106 +138,61 @@ class ZIPHandler(StructHandler):
                 return True
         return False
 
-    @staticmethod
-    def is_zip64_eocd(end_of_central_directory):
-        # see https://pkware.cachefly.net/webdocs/APPNOTE/APPNOTE-6.3.1.TXT section J
-        return (
-            end_of_central_directory.disk_number == 0xFFFF
-            or end_of_central_directory.disk_number_with_cd == 0xFFFF
-            or end_of_central_directory.disk_entries == 0xFFFF
-            or end_of_central_directory.total_entries == 0xFFFF
-            or end_of_central_directory.central_directory_size == 0xFFFFFFFF
-            or end_of_central_directory.offset_of_cd == 0xFFFFFFFF
-        )
+    def get_zip64_eocd(self, file: File, start_offset: int, offset: int):
+        # The ZIP64 locator immediately precedes the ordinary EOCD even when
+        # all values fit in the ordinary fields (APPNOTE 6.3.10, 4.3.14-15).
+        locator_type = self.cparser_le.zip64_end_of_central_directory_locator_t
+        locator_offset = offset - locator_type.size
+        if locator_offset < start_offset:
+            return None
+        file.seek(locator_offset, io.SEEK_SET)
+        locator = locator_type(file)
+        if locator.signature != self.ZIP64_EOCD_LOCATOR_HEADER:
+            return None
+        logger.debug("eocd_locator", eocd_locator=locator, _verbosity=3)
 
-    def has_zip64_tag(self, file):
-        # see https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT section 4.3.9.2
-        file_header = self.cparser_le.partial_cd_file_header_t(file)
-        return (
-            file_header.file_size == 0xFFFFFFFF
-            or file_header.compress_size == 0xFFFFFFFF
-        )
-
-    def _parse_zip64(self, file: File, start_offset: int, offset: int):
-        file.seek(start_offset, io.SEEK_SET)
-        for eocd_locator_offset in iterate_patterns(
-            file, struct.pack("<I", self.ZIP64_EOCD_LOCATOR_HEADER)
-        ):
-            file.seek(eocd_locator_offset, io.SEEK_SET)
-            eocd_locator = self.cparser_le.zip64_end_of_central_directory_locator_t(
-                file
-            )
-            logger.debug("eocd_locator", eocd_locator=eocd_locator, _verbosity=3)
-
-            # ZIP64 EOCD locator is right before the EOCD record
-            if eocd_locator_offset + len(eocd_locator) == offset:
-                file.seek(start_offset + eocd_locator.offset_of_cd)
-                zip64_eocd = self.cparser_le.zip64_end_of_central_directory_t(file)
-                logger.debug("zip64_eocd", zip64_eocd=zip64_eocd, _verbosity=3)
-
-                if zip64_eocd.signature != self.ZIP64_EOCD_SIGNATURE:
-                    raise InvalidInputFormat(
-                        "Missing ZIP64 EOCD header record header in ZIP chunk."
-                    )
-                return zip64_eocd
-        return None
-
-    def get_zip64_eocd(self, file, start_offset, offset, end_of_central_directory):
-        # some values in the CD can be FFFF, indicating its a zip64
-        # if the offset of the CD is 0xFFFFFFFF, its definitely one
-        # otherwise we check every other header indicating zip64
-        if self.is_zip64_eocd(end_of_central_directory):
-            return self._parse_zip64(file, start_offset, offset)
-
-        absolute_offset_of_cd = start_offset + end_of_central_directory.offset_of_cd
-
-        if 0 < absolute_offset_of_cd < offset:
-            file.seek(absolute_offset_of_cd, io.SEEK_SET)
-            if self.has_zip64_tag(file):
-                return self._parse_zip64(file, start_offset, offset)
-
-        return None
+        record_type = self.cparser_le.zip64_end_of_central_directory_t
+        zip64_offset = start_offset + locator.offset_of_zip64_eocd
+        if zip64_offset + record_type.size > locator_offset:
+            return None
+        file.seek(zip64_offset, io.SEEK_SET)
+        zip64_eocd = record_type(file)
+        logger.debug("zip64_eocd", zip64_eocd=zip64_eocd, _verbosity=3)
+        if zip64_eocd.signature != self.ZIP64_EOCD_SIGNATURE:
+            return None
+        # The record size excludes the signature and size field (12 bytes).
+        if zip64_offset + 12 + zip64_eocd.size_of_eocd_record != locator_offset:
+            return None
+        cd_end = zip64_eocd.offset_of_cd + zip64_eocd.size_of_cd
+        if cd_end != locator.offset_of_zip64_eocd:
+            return None
+        header_size = self.cparser_le.partial_cd_file_header_t.size
+        if zip64_eocd.total_entries * header_size > zip64_eocd.size_of_cd:
+            return None
+        return zip64_eocd
 
     def calculate_chunk(self, file: File, start_offset: int) -> ValidChunk | None:
-        has_encrypted_files = False
         file.seek(start_offset, io.SEEK_SET)
-
-        offset = None
         for offset in iterate_patterns(
             file, struct.pack("<I", self.EOCD_RECORD_HEADER)
         ):
             file.seek(offset, io.SEEK_SET)
-            end_of_central_directory = self.parse_header(file)
-
-            zip64_eocd = self.get_zip64_eocd(
-                file, start_offset, offset, end_of_central_directory
-            )
-            if zip64_eocd is not None:
-                end_of_central_directory = zip64_eocd
+            eocd = self.parse_header(file)
+            end_offset = file.tell()
+            if start_offset + eocd.offset_of_cd + eocd.central_directory_size == offset:
                 break
 
-            # the EOCD offset is equal to the offset of CD + size of CD
-            end_of_central_directory_offset = (
-                start_offset
-                + end_of_central_directory.offset_of_cd
-                + end_of_central_directory.central_directory_size
-            )
-
-            if offset == end_of_central_directory_offset:
+            zip64_eocd = self.get_zip64_eocd(file, start_offset, offset)
+            if zip64_eocd is not None:
+                eocd = zip64_eocd
                 break
         else:
             raise InvalidInputFormat("Missing EOCD record header in ZIP chunk.")
 
-        has_encrypted_files = self.has_encrypted_files(
-            file, start_offset, end_of_central_directory
-        )
-
-        file.seek(offset, io.SEEK_SET)
-        self.cparser_le.end_of_central_directory_t(file)
-
+        has_encrypted_files = self.has_encrypted_files(file, start_offset, eocd)
         return ValidChunk(
             start_offset=start_offset,
-            end_offset=file.tell(),
+            end_offset=end_offset,
             metadata_reports=[
                 EncryptionMetadataReport(is_encrypted=has_encrypted_files)
             ],
