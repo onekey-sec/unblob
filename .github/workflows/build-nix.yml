@@ -29,7 +29,8 @@ jobs:
         uses: ./.github/actions/setup-git-lfs
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
-          install_url: https://releases.nixos.org/nix/nix-2.18.8/install
+          # shortcut: Nix's Landlock hardening blocks cross-directory links in builders, upgrade after its ruleset is fixed.
+          install_url: https://releases.nixos.org/nix/nix-2.30.4/install
           extra_nix_config: |
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
       - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16

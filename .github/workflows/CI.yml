@@ -45,7 +45,8 @@ jobs:
       - name: Setup Nix
         uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
-          install_url: https://releases.nixos.org/nix/nix-2.18.8/install
+          # shortcut: Nix's Landlock hardening blocks cross-directory links in builders, upgrade after its ruleset is fixed.
+          install_url: https://releases.nixos.org/nix/nix-2.30.4/install
 
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
