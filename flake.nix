@@ -105,7 +105,7 @@
 
               deadnix
               statix
-              libz
+              zlib
               cargo
               cargo-deny
               clippy
