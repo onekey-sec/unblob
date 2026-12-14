@@ -65,6 +65,7 @@ jobs:
       - name: Setup 3rd party dependencies
         uses: ./.github/actions/setup-dependencies
         with:
+          install-test-deps: "false"
           uv-groups: "type"
 
       - name: Check - pyright
