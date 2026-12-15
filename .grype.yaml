@@ -1,0 +1,33 @@
+ignore:
+  # Python 3.14.11 contains these fixes, but Grype's NVD CPE ranges still
+  # report them: https://github.com/anchore/grype/issues/4010
+  - vulnerability: CVE-2026-107784
+    namespace: nvd:cpe
+    package:
+      name: python
+      type: binary
+    reason: Fixed in Python 3.14.11
+  - vulnerability: CVE-2026-115559
+    namespace: nvd:cpe
+    package:
+      name: python
+      type: binary
+    reason: Fixed in Python 3.14.11
+  - vulnerability: CVE-2026-115791
+    namespace: nvd:cpe
+    package:
+      name: python
+      type: binary
+    reason: Fixed in Python 3.14.11
+  - vulnerability: CVE-2026-116566
+    namespace: nvd:cpe
+    package:
+      name: python
+      type: binary
+    reason: Fixed in Python 3.14.11
+  - vulnerability: CVE-2026-16052
+    namespace: nvd:cpe
+    package:
+      name: python
+      type: binary
+    reason: Fixed in Python 3.14.11
