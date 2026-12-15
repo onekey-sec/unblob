@@ -8,6 +8,7 @@ from unblob.handlers.filesystem.yaffs import (
     YAFFS2Entry,
     YAFFS2Parser,
     YAFFSConfig,
+    YAFFSHandler,
     YaffsObjectType,
 )
 
@@ -92,3 +93,66 @@ def test_first_chunk_data_offset_not_negative():
     assert entry is not None
     content = b"".join(parser.get_file_chunks(entry))
     assert content == payload
+
+
+def yaffs2_image() -> bytes:
+    """Build a two chunk YAFFS2 image with an auto-detectable 2048/64 layout."""
+    page_size = 2048
+    spare_size = 64
+
+    def page(object_type: YaffsObjectType, parent: int, name: bytes) -> bytes:
+        data = bytearray(page_size)
+        struct.pack_into("<I", data, 0, int(object_type))  # type
+        struct.pack_into("<I", data, 4, parent)  # parent_obj_id
+        struct.pack_into("<H", data, 8, 0xFFFF)  # sum_no_longer_used
+        data[10 : 10 + len(name)] = name  # name[256]
+        return bytes(data)
+
+    def spare(object_id: int) -> bytes:
+        data = bytearray(spare_size)
+        data[0:2] = b"\xff\xff"  # non-ecc layout prefix
+        struct.pack_into("<IIII", data, 2, 0x1000, object_id, 0, 0)
+        return bytes(data)
+
+    return (
+        page(YaffsObjectType.DIRECTORY, parent=1, name=b"dir")
+        + spare(object_id=2)
+        + page(YaffsObjectType.FILE, parent=2, name=b"f")
+        + spare(object_id=3)
+    )
+
+
+def yaffs1_image() -> bytes:
+    """Build a single chunk little-endian YAFFS1 image (512 byte page, 16 byte spare)."""
+    page = bytearray(512)
+    struct.pack_into("<I", page, 0, int(YaffsObjectType.DIRECTORY))  # type
+    struct.pack_into("<I", page, 4, 1)  # parent_obj_id
+    struct.pack_into("<H", page, 8, 0xFFFF)  # sum_no_longer_used
+    page[10:13] = b"dir"  # name[258]
+
+    spare = bytearray(b"\xff" * 16)
+    spare[0:4] = b"\x00" * 4  # tag_b0..tag_b3: chunk_id 0, serial 0
+    spare[6:8] = b"\x01\x00"  # tag_b4, tag_b5: object_id 1
+    spare[11:13] = b"\x00\x00"  # tag_b6, tag_b7
+
+    return bytes(page) + bytes(spare)
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        pytest.param(yaffs1_image(), id="yaffs1"),
+        pytest.param(yaffs2_image(), id="yaffs2"),
+    ],
+)
+@pytest.mark.parametrize("prefix_len", [0, 1024])
+def test_chunk_found_at_non_zero_offset(image: bytes, prefix_len: int):
+    # The parser used to read the object type and the spare area signature from
+    # absolute file offsets, so an image that does not start at offset 0 was
+    # either misdetected or rejected outright.
+    with File.from_bytes(b"\x00" * prefix_len + image) as file:
+        chunk = YAFFSHandler().calculate_chunk(file, prefix_len)
+
+    assert chunk is not None
+    assert chunk.start_offset == prefix_len
+    assert chunk.end_offset == prefix_len + len(image)

@@ -273,10 +273,13 @@ def is_valid_header(header) -> bool:
 class YAFFSParser:
     HEADER_STRUCT: str
 
-    def __init__(self, file: File, config: YAFFSConfig | None = None):
+    def __init__(
+        self, file: File, config: YAFFSConfig | None = None, start_offset: int = 0
+    ):
         self.file_entries = Tree()
         self.data_chunks = defaultdict(list)
         self.file = file
+        self.start_offset = start_offset
         self.end_offset = -1
         if config is None:
             self.config = self.auto_detect()
@@ -299,6 +302,7 @@ class YAFFSParser:
     def parse(self, store: bool = False):  # noqa: C901,FBT001,FBT002
         self.init_tree()
         entries = 0
+        self.file.seek(self.start_offset, io.SEEK_SET)
         for offset, page, spare in iterate_over_file(self.file, self.config):
             try:
                 data_chunk = self.build_chunk(spare, offset)
@@ -335,7 +339,8 @@ class YAFFSParser:
         page_size = 0
         config = None
         for page_size in VALID_PAGE_SIZES:
-            spare_start = self.file[page_size : page_size + SPARE_START_LEN]
+            spare_offset = self.start_offset + page_size
+            spare_start = self.file[spare_offset : spare_offset + SPARE_START_LEN]
             if spare_start.startswith(SPARE_START_LITTLE_ENDIAN_ECC):
                 config = YAFFSConfig(
                     endianness=Endian.LITTLE,
@@ -394,7 +399,7 @@ class YAFFSParser:
         # does not meet this requirement.
 
         object_id_offset = 4
-        object_id_start = page_size + ecc_offset + object_id_offset
+        object_id_start = self.start_offset + page_size + ecc_offset + object_id_offset
         object_id_end = object_id_start + 4
         spare_signature = self.file[object_id_start:object_id_end] + b"\xff\xff"
 
@@ -596,17 +601,20 @@ class YAFFS2Parser(YAFFSParser):
 class YAFFS1Parser(YAFFSParser):
     HEADER_STRUCT = "yaffs1_obj_hdr_t"
 
-    def __init__(self, file: File, config: YAFFSConfig | None = None):
+    def __init__(
+        self, file: File, config: YAFFSConfig | None = None, start_offset: int = 0
+    ):
         # from https://yaffs.net/archives/yaffs-development-notes: currently each chunk
         # is the same size as a NAND flash page (ie. 512 bytes + 16 byte spare).
         # In the future we might decide to allow for different chunk sizes.
+        file.seek(start_offset, io.SEEK_SET)
         config = YAFFSConfig(
             page_size=YAFFS1_PAGE_SIZE,
             spare_size=YAFFS1_SPARE_SIZE,
             endianness=get_endian_multi(file, BIG_ENDIAN_MAGICS),
             ecc=False,
         )
-        super().__init__(file, config)
+        super().__init__(file, config, start_offset)
 
     def build_chunk(self, spare: bytes, offset: int) -> YAFFS1Chunk:
         yaffs_sparse = _STRUCT_PARSER.parse(
@@ -673,8 +681,8 @@ class YAFFS1Parser(YAFFSParser):
 
 
 def is_yaffs_v1(file: File, start_offset: int) -> bool:
-    file.seek(start_offset, io.SEEK_SET)
-    if file[0:4] == b"\x03\x00\x00\x00" or file[0:4] == b"\x01\x00\x00\x00":
+    object_type = file[start_offset : start_offset + 4]
+    if object_type in (b"\x03\x00\x00\x00", b"\x01\x00\x00\x00"):
         endian = Endian.LITTLE
     else:
         endian = Endian.BIG
@@ -709,8 +717,8 @@ def is_yaffs_v1(file: File, start_offset: int) -> bool:
 
 def instantiate_parser(file: File, start_offset: int = 0) -> YAFFSParser:
     if is_yaffs_v1(file, start_offset):
-        return YAFFS1Parser(file)
-    return YAFFS2Parser(file)
+        return YAFFS1Parser(file, start_offset=start_offset)
+    return YAFFS2Parser(file, start_offset=start_offset)
 
 
 class YAFFSExtractor(Extractor):
