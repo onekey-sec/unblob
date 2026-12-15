@@ -3,6 +3,7 @@ import glob
 import io
 import shlex
 import subprocess
+import zlib
 from pathlib import Path
 
 import attrs
@@ -12,6 +13,7 @@ from lark.visitors import Discard, Transformer
 
 from unblob.file_utils import File, StructParser, round_up
 from unblob.finder import build_hyperscan_database, search_chunks
+from unblob.handlers.executable.pe import _dotnet_bundle as _pe_dotnet_bundle
 from unblob.handlers.executable.pe import _headers as _pe_headers
 from unblob.handlers.executable.pe import _nsis as _pe_nsis
 from unblob.handlers.executable.pe import _upx as _pe_upx
@@ -257,7 +259,10 @@ class _HexDumpToBin(Transformer):
 # PE builders, shared by the PE handler tests (tests/handlers/executable/pe/)
 
 PE_STRUCTS = StructParser(
-    _pe_headers.C_DEFINITIONS + _pe_nsis.C_DEFINITIONS + _pe_upx.C_DEFINITIONS
+    _pe_headers.C_DEFINITIONS
+    + _pe_nsis.C_DEFINITIONS
+    + _pe_upx.C_DEFINITIONS
+    + _pe_dotnet_bundle.C_DEFINITIONS
 ).cparser_le
 
 # surround a PE in the test content, to check that offsets are relative to its start
@@ -408,6 +413,69 @@ def with_nsis(pe: bytes, payload_size: int = 0x100, flags: int = 0) -> bytes:
         payload_size, flags=flags
     )
     return installer[: -_pe_nsis.NSIS_CRC_SIZE] + nsis_crc(installer)
+
+
+# FileType.Assembly in FileEntry.cs
+FILE_TYPE_ASSEMBLY = 1
+
+
+def _deflate(data: bytes) -> bytes:
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    return compressor.compress(data) + compressor.flush()
+
+
+def with_dotnet_bundle(
+    files: dict[str, bytes],
+    *,
+    major_version: int = 6,
+    compress: bool = False,
+    file_count: int | None = None,
+    offset_shift: int = 0,
+) -> bytes:
+    """Build an apphost PE followed by the bundled files and the bundle header."""
+    stored = {
+        path: _deflate(content) if compress else content
+        for path, content in files.items()
+    }
+    header_offset = PE_END + sum(len(content) for content in stored.values())
+    apphost = build_pe(
+        section_data=b"\xcc" * 0x20
+        + header_offset.to_bytes(_pe_dotnet_bundle.HEADER_OFFSET_SIZE, "little")
+        + _pe_dotnet_bundle.BUNDLE_MARKER
+    )
+
+    entry_struct = (
+        PE_STRUCTS.bundle_compressed_file_entry_t
+        if major_version >= _pe_dotnet_bundle.MAJOR_VERSION_WITH_COMPRESSION
+        else PE_STRUCTS.bundle_file_entry_t
+    )
+    data = b""
+    entries = b""
+    for path, content in stored.items():
+        encoded_path = path.encode()
+        fields = {
+            "offset": PE_END + len(data) + offset_shift,
+            "uncompressed_size": len(files[path]),
+            "file_type": FILE_TYPE_ASSEMBLY,
+            "path_length": len(encoded_path),
+            "path": encoded_path,
+        }
+        if major_version >= _pe_dotnet_bundle.MAJOR_VERSION_WITH_COMPRESSION:
+            fields["compressed_size"] = len(content) if compress else 0
+        entries += entry_struct(**fields).dumps()
+        data += content
+
+    bundle_id = b"bundle-id"
+    header = PE_STRUCTS.bundle_header_t(
+        major_version=major_version,
+        minor_version=0,
+        file_count=len(files) if file_count is None else file_count,
+        bundle_id_length=len(bundle_id),
+        bundle_id=bundle_id,
+    ).dumps()
+    if major_version >= _pe_dotnet_bundle.MAJOR_VERSION_WITH_LOCATIONS:
+        header += PE_STRUCTS.bundle_header_locations_t().dumps()
+    return apphost + data + header + entries
 
 
 PE_CERTIFICATE_SIZE = 0x80
