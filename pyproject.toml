@@ -60,7 +60,7 @@ docs = [
   "cairosvg>=2.7.1",
   "mkdocs-material==9.8.2",
   "mkdocstrings-python>=1.8.0",
-  "mkdocstrings>=0.30,<0.31",
+  "mkdocstrings>=1.0,<2.0",
   "pillow>=13,<13.1",
   "pymdown-extensions>=10.15",
 ]
