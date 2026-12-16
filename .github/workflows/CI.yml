@@ -327,8 +327,6 @@ jobs:
     if: github.event_name == 'push' || contains(github.event.*.labels.*.name, 'dependencies')
     needs: [build_linux_wheels]
     permissions:
-      # needed for sarif report upload
-      security-events: write
       # needed for pushing to registry
       packages: write
     runs-on: ubuntu-latest
@@ -392,20 +390,6 @@ jobs:
           tags: ${{ steps.meta.output.tags }}
           outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=${{  github.repository_owner == 'onekey-sec' && github.event_name == 'push' }}
 
-      - name: Docker container vulnerability scan
-        id: scan
-        uses: anchore/scan-action@1638637db639e0ade3258b51db49a9a137574c3e # v6.5.1
-        with:
-          image: ${{ env.DOCKER_IMAGE }}
-          fail-build: false
-          severity-cutoff: critical
-          only-fixed: true
-
-      - name: Upload SARIF report
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3.39.6
-        with:
-          sarif_file: ${{ steps.scan.outputs.sarif }}
-
       - name: Check unblob - help
         run: docker run --rm ${{ env.DOCKER_IMAGE }}:latest --help
 
@@ -435,9 +419,17 @@ jobs:
     needs:
       - build-image
     permissions:
+      contents: read
       # needed for pushing to registry
       packages: write
+      # needed for sarif report upload
+      security-events: write
     steps:
+      - name: Checkout source code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
       - name: Download digests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -469,8 +461,30 @@ jobs:
       - name: Create manifest list and push
         working-directory: /tmp/digests
         run: |
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+          docker buildx imagetools create --metadata-file /tmp/image-metadata.json \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf '${{ env.DOCKER_IMAGE }}@sha256:%s ' *)
+
+      - name: Export image reference
+        id: image
+        run: |
+          digest=$(jq -r '."containerimage.descriptor".digest' /tmp/image-metadata.json)
+          echo "ref=${DOCKER_IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Docker container vulnerability scan
+        id: scan
+        uses: anchore/scan-action@1638637db639e0ade3258b51db49a9a137574c3e # v6.5.1
+        with:
+          image: ${{ steps.image.outputs.ref }}
+          fail-build: false
+          severity-cutoff: critical
+          only-fixed: true
+
+      - name: Upload SARIF report
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+
       - name: Inspect image
         run: |
           docker buildx imagetools inspect ${{ env.DOCKER_IMAGE }}:${{ steps.meta.outputs.version }}
