@@ -9,9 +9,9 @@ from typing import TypeVar
 import attrs
 import pytest
 
-from unblob import handlers
 from unblob.extractors.command import Command
 from unblob.file_utils import File
+from unblob.handlers.archive.zip import ZIPHandler
 from unblob.models import (
     DirectoryExtractor,
     DirectoryHandler,
@@ -429,7 +429,7 @@ def test_randomness_calculation(tmp_path: Path):
         extract_root=tmp_path / "extract_root",
         randomness_depth=100,
         randomness_plot=True,
-        handlers=(handlers.archive.zip.ZIPHandler,),
+        handlers=(ZIPHandler,),
     )
 
     # ** action
@@ -609,7 +609,7 @@ def multi_file_extraction_config(extraction_root: Path):
     return ExtractionConfig(
         extract_root=extraction_root,
         randomness_depth=0,
-        handlers=(handlers.archive.zip.ZIPHandler, DummyTestHandler),
+        handlers=(ZIPHandler, DummyTestHandler),
         dir_handlers=(SplitDirHandler,),
     )
 
@@ -858,7 +858,7 @@ def test_multi_file_calculate_exception(
     extraction_root: Path,
 ):
     multi_file_extraction_config.dir_handlers = (ExceptionDirHandler,)
-    multi_file_extraction_config.handlers = (handlers.archive.zip.ZIPHandler,)
+    multi_file_extraction_config.handlers = (ZIPHandler,)
 
     process_result = process_file(multi_file_extraction_config, multi_volume_zip)
 
