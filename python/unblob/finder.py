@@ -28,33 +28,48 @@ class HyperscanMatchContext:
     start_offset: int
 
 
+_REJECTION_MESSAGES = {
+    InvalidInputFormat: "File format is invalid",
+    EOFError: "File ends before header could be read",
+    SeekError: "Seek outside file during chunk calculation",
+}
+
+
+def _log_rejected_chunk(handler: Handler, exc: Exception) -> None:
+    """Log an expected handler rejection of a pattern match.
+
+    Rejections are the common case (most pattern matches are false
+    positives), so formatting a full traceback for each of them dominates
+    the runtime on large inputs. The traceback is only rendered at the
+    highest verbosity level.
+    """
+    message = next(
+        msg
+        for exc_type, msg in _REJECTION_MESSAGES.items()
+        if isinstance(exc, exc_type)
+    )
+    logger.debug(
+        message,
+        handler=handler.NAME,
+        error=f"{type(exc).__name__}: {exc}",
+        _verbosity=2,
+    )
+    logger.debug(
+        "Rejection traceback",
+        exc_info=exc,
+        handler=handler.NAME,
+        _verbosity=3,
+    )
+
+
 def _calculate_chunk(
     handler: Handler, file: File, real_offset, task_result: TaskResult
 ) -> ValidChunk | None:
     file.seek(real_offset)
     try:
         return handler.calculate_chunk(file, real_offset)
-    except InvalidInputFormat as exc:
-        logger.debug(
-            "File format is invalid",
-            exc_info=exc,
-            handler=handler.NAME,
-            _verbosity=2,
-        )
-    except EOFError as exc:
-        logger.debug(
-            "File ends before header could be read",
-            exc_info=exc,
-            handler=handler.NAME,
-            _verbosity=2,
-        )
-    except SeekError as exc:
-        logger.debug(
-            "Seek outside file during chunk calculation",
-            exc_info=exc,
-            handler=handler.NAME,
-            _verbosity=2,
-        )
+    except (InvalidInputFormat, EOFError, SeekError) as exc:
+        _log_rejected_chunk(handler, exc)
     except Exception as exc:
         error_report = CalculateChunkExceptionReport(
             handler=handler.NAME,
