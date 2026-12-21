@@ -175,6 +175,15 @@ class Chunk(Blob):
     def contains_offset(self, offset: int) -> bool:
         return self.start_offset <= offset < self.end_offset
 
+    def partially_overlaps(self, other: Chunk) -> bool:
+        """Overlap other without either of the chunks containing the other one."""
+        return (
+            self.start_offset < other.end_offset
+            and other.start_offset < self.end_offset
+            and not self.contains(other)
+            and not other.contains(self)
+        )
+
     def __repr__(self) -> str:
         return self.range_hex
 
