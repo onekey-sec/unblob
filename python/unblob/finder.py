@@ -107,6 +107,13 @@ def _hyperscan_match(
         logger.debug("Chunk overflows file", chunk=chunk, _verbosity=2)
         return Scan.Continue
 
+    # The pattern match offset can move the start of a chunk before an already
+    # found one. Chunks are expected to be either nested or disjoint, so drop
+    # a chunk that only partially overlaps an other one.
+    if any(chunk.partially_overlaps(found) for found in context.all_chunks):
+        logger.debug("Chunk overlaps an other chunk", chunk=chunk, _verbosity=2)
+        return Scan.Continue
+
     chunk.handler = handler
     logger.debug("Found valid chunk", chunk=chunk, handler=handler.NAME, _verbosity=1)
     context.all_chunks.append(chunk)
