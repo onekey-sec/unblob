@@ -146,6 +146,9 @@ jobs:
       - name: Store benchmark result
         if: matrix.os == 'ubuntu-latest'
         uses: benchmark-action/github-action-benchmark@4322e5726e6334590d251fc4f92bec0efafc45dc # v1.22.2
+        env:
+          # The action checks out the source again after switching to gh-pages.
+          GIT_LFS_SKIP_SMUDGE: "1"
         with:
           tool: "cargo"
           output-file-path: bench.txt
