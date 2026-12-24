@@ -12,6 +12,7 @@ runs:
       with:
           path: .git/lfs
           key: lfs-${{ hashFiles('.git/lfs-assets-id') }}
+          restore-keys: lfs-
 
     - name: Git LFS Pull
       run: git lfs pull
