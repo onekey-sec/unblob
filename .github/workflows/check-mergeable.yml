@@ -23,6 +23,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }} # otherwise, it'd create a merge commit
           fetch-depth: "0"
       - name: Check HEAD is rebased on ${{ github.event.pull_request.base.ref }}
+        env:
+          # Rebasing only needs the LFS pointers.
+          GIT_LFS_SKIP_SMUDGE: "1"
         run: |
           git config --global user.name "$GITHUB_ACTOR"
           git config --global user.email "github-actions@github.com"
