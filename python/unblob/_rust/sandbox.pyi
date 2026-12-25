@@ -30,6 +30,9 @@ class SandboxErrorKind:
 def restrict_access(*rules: "AccessFS") -> None:
     """
     Enforces access restrictions
+
+    File-system access is limited to `rules`. Binding and connecting TCP
+    sockets is always denied on kernels supporting it (Landlock ABI v4).
     """
 
 def __getattr__(name: str) -> Incomplete: ...
