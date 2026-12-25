@@ -1,3 +1,6 @@
+import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,3 +58,44 @@ def test_access_outside_sandbox_is_not_possible(sandbox: Sandbox, tmp_path: Path
 
     with pytest.raises(PermissionError):
         sandbox.run(unrelated_file.touch)
+
+
+@pytest.fixture
+def tcp_address():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        yield server.getsockname()
+
+
+requires_tcp_restrictions = pytest.mark.skipif(
+    landlock_supported() < 4, reason="Restricting TCP needs Landlock ABI v4"
+)
+
+
+@requires_tcp_restrictions
+def test_tcp_connect_is_not_possible(sandbox: Sandbox, tcp_address: tuple[str, int]):
+    with pytest.raises(PermissionError):
+        sandbox.run(socket.create_connection, tcp_address, timeout=5)
+
+    # the caller of the sandbox is not affected
+    socket.create_connection(tcp_address, timeout=5).close()
+
+
+@requires_tcp_restrictions
+def test_tcp_connect_is_not_possible_from_subprocess(
+    sandbox: Sandbox, tcp_address: tuple[str, int]
+):
+    host, port = tcp_address
+    code = f"import socket; socket.create_connection(({host!r}, {port}), timeout=5)"
+    command = [sys.executable, "-c", code]
+
+    result = sandbox.run(subprocess.run, command, capture_output=True, check=False)
+    assert result.returncode != 0
+    assert b"PermissionError" in result.stderr
+
+    subprocess.run(command, check=True)
+
+
+@requires_tcp_restrictions
+def test_tcp_bind_is_not_possible(sandbox: Sandbox):
+    with pytest.raises(PermissionError):
+        sandbox.run(socket.create_server, ("127.0.0.1", 0))

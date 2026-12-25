@@ -23,11 +23,15 @@ R = TypeVar("R")
 
 
 class Sandbox:
-    """Configures restricted file-systems to run functions in.
+    """Configures restricted file-systems and network to run functions in.
 
     When calling ``run()``, a separate thread will be configured with
     minimum required file-system permissions. All subprocesses spawned
     from that thread will honor the restrictions.
+
+    Binding and connecting TCP sockets is denied on Linux 6.7 and later
+    (Landlock ABI v4). Older kernels only restrict the file-system. This is
+    not full network isolation: UDP and TCP Fast Open, for example, still work.
     """
 
     def __init__(
@@ -57,7 +61,7 @@ class Sandbox:
             ]
 
     def run(self, callback: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
-        """Run callback with restricted filesystem access."""
+        """Run callback with restricted filesystem and TCP access."""
         exception = None
         result = None
 
@@ -87,6 +91,4 @@ class Sandbox:
         try:
             restrict_access(*self.passthrough)
         except SandboxError:
-            logger.warning(
-                "Sandboxing FS access is unavailable on this system, skipping."
-            )
+            logger.warning("Sandboxing is unavailable on this system, skipping.")
