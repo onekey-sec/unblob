@@ -327,6 +327,7 @@ jobs:
     if: github.event_name == 'push' || contains(github.event.*.labels.*.name, 'dependencies')
     needs: [build_linux_wheels]
     permissions:
+      contents: read
       # needed for pushing to registry
       packages: write
     runs-on: ${{ matrix.platform.docker == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -353,7 +354,7 @@ jobs:
       - name: Prepare
         run: |
           platform=${{ matrix.platform.docker }}
-          echo "PLATFORM_PAIR=${platform//\//-}" >> $GITHUB_ENV
+          echo "PLATFORM_PAIR=${platform//\//-}" >> "$GITHUB_ENV"
 
       - name: Docker meta
         id: meta
@@ -369,44 +370,77 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push by digest
-        id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      - name: Build local candidate
+        id: candidate
+        uses: &build-push docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: ${{ matrix.platform.docker }}
           labels: ${{ steps.meta.outputs.labels }}
-          tags: ${{ steps.meta.output.tags }}
-          outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=${{  github.repository_owner == 'onekey-sec' && github.event_name == 'push' }}
+          load: true
+          provenance: false
+          tags: unblob:candidate
 
       - name: Check unblob - help
-        run: docker run --rm ${{ env.DOCKER_IMAGE }}:latest --help
+        run: |
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' unblob:candidate)" = "${{ matrix.platform.docker }}"
+          docker run --rm --pull=never unblob:candidate --help
 
       - name: Check unblob - show-external-dependencies
-        run: docker run --rm ${{ env.DOCKER_IMAGE }}:latest --show-external-dependencies
+        run: docker run --rm --pull=never unblob:candidate --show-external-dependencies
 
       - name: Check ZIP extraction
         working-directory: ${{ runner.temp }}
         run: |
           echo "unblob smoke test" > expected.txt
           python3 -m zipfile -c smoke.zip expected.txt
-          docker run --name smoke -v "$PWD/smoke.zip:/data/input/smoke.zip:ro" \
-            "$DOCKER_IMAGE:latest" -e /data/output /data/input/smoke.zip
+          docker run --pull=never --name smoke -v "$PWD/smoke.zip:/data/input/smoke.zip:ro" \
+            unblob:candidate -e /data/output /data/input/smoke.zip
           docker cp smoke:/data/output/smoke.zip_extract/expected.txt actual.txt
           cmp expected.txt actual.txt
 
-      - name: Export digest
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        if: &push-image github.repository == 'onekey-sec/unblob' && github.event_name == 'push'
+
+      # Export the same inputs from this runner's BuildKit cache.
+      - name: Build and push by digest
+        id: build
+        uses: *build-push
+        if: *push-image
+        with:
+          context: .
+          platforms: ${{ matrix.platform.docker }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Verify and export digest
+        if: *push-image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TESTED_DIGEST: ${{ steps.candidate.outputs.digest }}
         run: |
+          # Provenance can wrap the platform manifest in an image index.
+          manifest=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE@$DIGEST")
+          published=$(jq -er --arg arch "${PLATFORM_PAIR#linux-}" '
+            if .manifests then
+              .manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest
+            elif .config.digest then
+              env.DIGEST
+            else
+              empty
+            end
+          ' <<< "$manifest")
+          if [[ "$published" != "$TESTED_DIGEST" ]]; then
+            echo "::error::Published manifest $published differs from tested manifest $TESTED_DIGEST"
+            exit 1
+          fi
           mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
+          touch "/tmp/digests/${DIGEST#sha256:}"
 
       - name: Upload digest
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -415,9 +449,10 @@ jobs:
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
+        if: *push-image
 
   merge-and-push-image:
-    if: github.repository_owner == 'onekey-sec' && github.event_name == 'push'
+    if: *push-image
     runs-on: ubuntu-latest
     needs:
       - build-image
@@ -464,14 +499,16 @@ jobs:
       - name: Create manifest list and push
         working-directory: /tmp/digests
         run: |
+          mapfile -t tags < <(jq -r '.tags[] | "-t", .' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          digests=(*)
+          test "${#digests[@]}" -eq 2
           docker buildx imagetools create --metadata-file /tmp/image-metadata.json \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ env.DOCKER_IMAGE }}@sha256:%s ' *)
+            "${tags[@]}" "$DOCKER_IMAGE@sha256:${digests[0]}" "$DOCKER_IMAGE@sha256:${digests[1]}"
 
       - name: Export image reference
         id: image
         run: |
-          digest=$(jq -r '."containerimage.descriptor".digest' /tmp/image-metadata.json)
+          digest=$(jq -er '."containerimage.descriptor".digest' /tmp/image-metadata.json)
           echo "ref=${DOCKER_IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Docker container vulnerability scan
