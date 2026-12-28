@@ -396,8 +396,15 @@ jobs:
       - name: Check unblob - show-external-dependencies
         run: docker run --rm ${{ env.DOCKER_IMAGE }}:latest --show-external-dependencies
 
-      - name: Check unblob - run for a file with --verbose
-        run: docker run --rm -v "$(pwd)"/tests/integration/archive/zip/regular:/test ${{ env.DOCKER_IMAGE }}:latest -v -e /tmp /test/__input__/apple.zip
+      - name: Check ZIP extraction
+        working-directory: ${{ runner.temp }}
+        run: |
+          echo "unblob smoke test" > expected.txt
+          python3 -m zipfile -c smoke.zip expected.txt
+          docker run --name smoke -v "$PWD/smoke.zip:/data/input/smoke.zip:ro" \
+            "$DOCKER_IMAGE:latest" -e /data/output /data/input/smoke.zip
+          docker cp smoke:/data/output/smoke.zip_extract/expected.txt actual.txt
+          cmp expected.txt actual.txt
 
       - name: Export digest
         run: |
