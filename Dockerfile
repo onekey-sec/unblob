@@ -19,6 +19,7 @@ COPY dist/*.whl /tmp/
 # compiler in this layer only; the extracted extension remains after it is purged.
 RUN pip --disable-pip-version-check install --upgrade pip \
     && apt-get update \
+    && apt-get upgrade -y \
     && apt-get install --no-install-recommends -y gcc libc6-dev \
     && pip install /tmp/unblob*.whl --prefix /usr/local \
     && apt-get purge --auto-remove -y gcc libc6-dev \
