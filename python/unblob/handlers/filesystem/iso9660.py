@@ -1,7 +1,7 @@
 from structlog import get_logger
 
 from unblob.extractors import Command
-from unblob.file_utils import Endian
+from unblob.file_utils import Endian, InvalidInputFormat
 
 from ...models import (
     File,
@@ -19,6 +19,10 @@ logger = get_logger()
 # The system area, the first 32,768 data bytes of the disc (16 sectors of 2,048 bytes each),
 # is unused by ISO 9660 and therefore available for other uses.
 SYSTEM_AREA_SIZE = 0x8000
+
+# A volume descriptor always occupies a whole 2,048 byte logical sector, whatever
+# logical block size the image declares (ECMA-119 6.2.1).
+VOLUME_DESCRIPTOR_SIZE = 0x800
 
 
 def from_733(u: bytes) -> int:
@@ -145,6 +149,13 @@ class ISO9660FSHandler(StructHandler):
         if real_start_offset < 0:
             logger.warning("Invalid ISO 9660 file", offset=real_start_offset, size=size)
             return None
+
+        # The volume space spans the system area and the volume descriptors (ECMA-119
+        # 8.4.8), so the descriptor this chunk was calculated from is part of it.
+        if size < SYSTEM_AREA_SIZE + VOLUME_DESCRIPTOR_SIZE:
+            raise InvalidInputFormat(
+                "ISO 9660 volume space does not cover its volume descriptors."
+            )
 
         return ValidChunk(
             start_offset=real_start_offset,
