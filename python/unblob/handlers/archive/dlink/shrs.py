@@ -106,5 +106,5 @@ class SHRSHandler(StructHandler):
 
         return ValidChunk(
             start_offset=start_offset,
-            end_offset=start_offset + len(header) + header.file_size,
+            end_offset=start_offset + len(header) + header.file_size_no_padding,
         )

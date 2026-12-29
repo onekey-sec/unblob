@@ -1,21 +1,28 @@
 import hashlib
 import struct
+from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from unblob.file_utils import InvalidInputFormat
-from unblob.handlers.archive.dlink.shrs import SHRSHandler
+from unblob.handlers.archive.dlink.shrs import KEY, SHRSExtractor, SHRSHandler
 from unblob.testing import calculate_chunk
 
 HEADER_SIZE = 4 + 4 + 4 + 16 + 3 * 64 + 3 * 512
 
 
-def build_image(file_size: int, payload: bytes) -> bytes:
+def build_image(
+    file_size: int, payload: bytes, file_size_no_padding: int | None = None
+) -> bytes:
     header = b"".join(
         [
             b"SHRS",
             struct.pack(">I", file_size),
-            struct.pack(">I", len(payload)),  # file_size_no_padding
+            struct.pack(
+                ">I",
+                file_size_no_padding if file_size_no_padding is not None else len(payload),
+            ),  # file_size_no_padding
             b"\x01" * 16,  # iv
             b"\x00" * 64,  # decrypted_key_digest
             b"\x00" * 64,  # decrypted_digest
@@ -44,14 +51,13 @@ def test_chunk_calculation(file_size: int, prefix: bytes, suffix: bytes):
 
 
 def test_truncated_image():
-    # only half of the declared firmware is present: the chunk end still comes
-    # from the header (unblob drops a chunk past the end of the file)
-    image = build_image(4096, b"\xaa" * 2048)
+    # only half of the declared ciphertext is present: the digest check reads
+    # the declared number of ciphertext bytes (file_size_no_padding), so the
+    # truncated image is rejected as an invalid header
+    image = build_image(4096, b"\xaa" * 4096)
 
-    chunk = calculate_chunk(SHRSHandler, image)
-
-    assert chunk is not None
-    assert chunk.end_offset == HEADER_SIZE + 4096
+    with pytest.raises(InvalidInputFormat, match="Invalid SHRS header"):
+        calculate_chunk(SHRSHandler, image[: HEADER_SIZE + 2048])
 
 
 @pytest.mark.parametrize(
@@ -69,3 +75,30 @@ def test_truncated_image():
 def test_invalid_chunk(image: bytes):
     with pytest.raises(InvalidInputFormat, match="Invalid SHRS header"):
         calculate_chunk(SHRSHandler, image)
+
+
+def test_padded_firmware_is_extracted_in_full(tmp_path: Path):
+    # The firmware is not 16-byte aligned: the header declares the plaintext size
+    # (file_size, 3001) and the 16-aligned ciphertext size (file_size_no_padding,
+    # 3008) separately. The chunk must cover the ciphertext, otherwise the tail
+    # of the decrypted firmware is lost.
+    plaintext = bytes((i * 7 + 3) % 256 for i in range(3001))
+    expected = plaintext + b"\x07" * 7  # PKCS7 pad, kept by the extractor
+    encryptor = Cipher(algorithms.AES(KEY), modes.CBC(b"\x01" * 16)).encryptor()
+    ciphertext = encryptor.update(expected) + encryptor.finalize()
+    assert len(ciphertext) == 3008
+
+    image = build_image(3001, ciphertext, file_size_no_padding=3008)
+    chunk = calculate_chunk(SHRSHandler, image)
+
+    assert chunk is not None
+    assert chunk.start_offset == 0
+    assert chunk.end_offset == HEADER_SIZE + len(ciphertext)
+
+    # Extractors run on the carved slice, like carve_valid_chunk produces it
+    inpath = tmp_path / f"{chunk.start_offset}-{chunk.end_offset}.shrs"
+    inpath.write_bytes(image[chunk.start_offset : chunk.end_offset])
+
+    SHRSExtractor().extract(inpath, tmp_path)
+
+    assert (tmp_path / f"{inpath.name}.decrypted").read_bytes() == expected
