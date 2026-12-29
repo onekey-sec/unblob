@@ -162,13 +162,19 @@ def test_calculate_chunk_accounts_for_prefix():
     assert chunk.end_offset == len(prefix) + PV_SIZE
 
 
-def test_calculate_chunk_rejects_device_size_past_eof():
-    pv = _build_pv(locations=[(SECTOR_SIZE, METADATA, 0)], device_size=PV_SIZE + 1)
+@pytest.mark.parametrize("label_sector", range(1, 4))
+def test_calculate_chunk_rejects_device_size_ending_at_the_label(label_sector: int):
+    pv = _build_pv(
+        label_sector=label_sector,
+        locations=[(SECTOR_SIZE, METADATA, 0)],
+        device_size=label_sector * SECTOR_SIZE,
+    )
 
     with File.from_bytes(pv) as file:
-        file.seek(SECTOR_SIZE)
+        label_offset = label_sector * SECTOR_SIZE
+        file.seek(label_offset)
         with pytest.raises(InvalidInputFormat, match="device size"):
-            LVM2Handler().calculate_chunk(file, SECTOR_SIZE)
+            LVM2Handler().calculate_chunk(file, label_offset)
 
 
 def test_calculate_chunk_rejects_invalid_label_checksum():
