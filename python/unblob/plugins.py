@@ -100,7 +100,7 @@ class UnblobPluginManager(pluggy.PluginManager):
     def load_handlers_from_plugins(
         self,
     ) -> list[type[Handler]]:
-        extra_handlers = list(itertools.chain(*self.hook.unblob_register_handlers()))  # type: ignore
+        extra_handlers = list(itertools.chain(*self.hook.unblob_register_handlers()))
         if extra_handlers:
             logger.debug("Loaded handlers from plugins", handlers=extra_handlers)
 
@@ -111,7 +111,7 @@ class UnblobPluginManager(pluggy.PluginManager):
     ) -> list[type[DirectoryHandler]]:
         extra_handlers = list(
             itertools.chain(*self.hook.unblob_register_dir_handlers())
-        )  # type: ignore
+        )
         if extra_handlers:
             logger.debug(
                 "Loaded directory handlers from plugins", handlers=extra_handlers

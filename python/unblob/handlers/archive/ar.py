@@ -59,7 +59,7 @@ class ArExtractor(Extractor):
                     )
 
                 try:
-                    fs.carve(path, archived_file, 0, archived_file.header.size)  # pyright: ignore[reportArgumentType]
+                    fs.carve(path, archived_file, 0, archived_file.header.size)
                 except FileExistsError:
                     fs.record_problem(
                         ExtractionProblem(

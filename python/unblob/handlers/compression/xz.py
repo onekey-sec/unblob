@@ -208,7 +208,7 @@ class XZHandler(Handler):
         )
 
         try:
-            scanner = hyperscan_stream_end_magic_db.build(context, _hyperscan_match)  # type: ignore
+            scanner = hyperscan_stream_end_magic_db.build(context, _hyperscan_match)
             stream_scan(scanner, file)
         except Exception as e:
             logger.debug(

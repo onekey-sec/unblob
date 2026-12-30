@@ -4,6 +4,7 @@ import io
 import shlex
 import subprocess
 from pathlib import Path
+from typing import cast
 
 import attrs
 import pytest
@@ -440,7 +441,7 @@ def build_upx_packheader(**overrides) -> bytes:
         "n_mru": 0,
     }
     fields.update(overrides)
-    checksum = fields.pop("header_checksum", None)
+    checksum = cast("int | None", fields.pop("header_checksum", None))
     header = bytearray(PE_STRUCTS.upx_packheader_t(**fields, header_checksum=0).dumps())
     if checksum is None:
         checksum = sum(header[4:-1]) % _pe_upx.UPX_HEADER_CHECKSUM_MODULUS

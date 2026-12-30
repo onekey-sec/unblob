@@ -45,14 +45,14 @@ class Queue(JoinableQueue):
 
         Based on ``multiprocessing.JoinableQueue.join``.
         """
-        with self._cond:  # type: ignore
-            return self._unfinished_tasks._semlock._is_zero()  # type: ignore  # noqa: SLF001
+        with self._cond:
+            return self._unfinished_tasks._semlock._is_zero()  # noqa: SLF001
 
 
 class ResultQueue(SimpleQueue):
     @property
     def reader(self) -> multiprocessing.connection.Connection:
-        return self._reader  # type: ignore
+        return self._reader
 
 
 class _Sentinel:
@@ -92,7 +92,7 @@ def _worker_process(handler, input_, output, lifeline_worker_side, lifeline_host
     )
     parent_liveness_monitor.start()
 
-    sys.breakpointhook = multiprocessing_breakpoint
+    sys.breakpointhook = multiprocessing_breakpoint  # ty: ignore[invalid-assignment]
     while (args := input_.get()) is not _SENTINEL:
         result = handler(args)
         output.put(result)

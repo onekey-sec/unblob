@@ -27,7 +27,7 @@ from .report import (
     SpecialFileExtractionProblem,
 )
 
-DEFAULT_BUFSIZE = shutil.COPY_BUFSIZE  # type: ignore
+DEFAULT_BUFSIZE = shutil.COPY_BUFSIZE
 logger = get_logger()
 
 
@@ -71,9 +71,9 @@ class File(mmap.mmap):
             m.madvise(mmap.MADV_SEQUENTIAL)
             return m
 
-    def seek(self, pos: int, whence: int = os.SEEK_SET) -> int:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def seek(self, pos: int, whence: int = os.SEEK_SET) -> int:  # ty: ignore[incompatible-method-override]
         try:
-            super().seek(pos, whence)  # pyright: ignore[reportArgumentType]
+            super().seek(pos, whence)  # ty: ignore[invalid-argument-type]
         except ValueError as e:
             raise SeekError from e
         return self.tell()
@@ -268,7 +268,7 @@ class RandomReader(Protocol):
     def read(self) -> bytes: ...
     @overload
     def read(self, n: int, /) -> bytes: ...
-    def seek(self, pos: int, /, whence: int = io.SEEK_SET) -> int: ...
+    def seek(self, pos: int, whence: int = io.SEEK_SET, /) -> int: ...
 
 
 def iterate_file(
@@ -527,7 +527,7 @@ class FileSystem:
             for chunk in chunks:
                 f.write(chunk)
 
-    def carve(self, path: Path, file: File, start_offset: int, size: int):
+    def carve(self, path: Path, file: RandomReader, start_offset: int, size: int):
         logger.debug("carving file", path=path, _verbosity=3)
         safe_path = self._get_extraction_path(path, "carve")
 
