@@ -24,8 +24,8 @@ C_DEFINITIONS = r"""
 
     typedef struct dlink_shrs_header {
         char magic[4];                   /* SHRS */
-        uint32 file_size;                /* Length of decrypted firmware in bytes */
-        uint32 file_size_no_padding;     /* Length of decrypted firmware - padding */
+        uint32 plaintext_size;           /* Length of decrypted firmware in bytes */
+        uint32 ciphertext_size;          /* Length of encrypted firmware in bytes (16-byte aligned) */
         char iv[16];                     /* Length of AES 128 cbc IV */
         char decrypted_key_digest[64];          /* SHA512 64 byte message digest of decrypted firmware + key */
         char decrypted_digest[64];              /* SHA512 64 byte message digest of decrypted firmware */
@@ -86,12 +86,19 @@ class SHRSHandler(StructHandler):
     )
 
     def is_valid_header(self, header, file: File) -> bool:
-        if header.file_size < len(header):
+        if header.plaintext_size < len(header):
             return False
+
+        if header.ciphertext_size % 16 != 0:
+            return False
+
+        if not 0 <= header.ciphertext_size - header.plaintext_size <= 16:
+            return False
+
         digest_state = hashlib.sha512()
         digest_start = file.tell()
 
-        for chunk in iterate_file(file, digest_start, header.file_size_no_padding):
+        for chunk in iterate_file(file, digest_start, header.ciphertext_size):
             digest_state.update(chunk)
 
         file.seek(digest_start, io.SEEK_SET)
@@ -106,5 +113,5 @@ class SHRSHandler(StructHandler):
 
         return ValidChunk(
             start_offset=start_offset,
-            end_offset=start_offset + len(header) + header.file_size_no_padding,
+            end_offset=start_offset + len(header) + header.ciphertext_size,
         )
