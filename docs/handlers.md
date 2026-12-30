@@ -104,7 +104,7 @@
     | [`XIAOMI HDR1`](#xiaomi-hdr1) | ARCHIVE | :octicons-check-16: |
     | [`XIAOMI HDR2`](#xiaomi-hdr2) | ARCHIVE | :octicons-check-16: |
     | [`XZ`](#xz) | COMPRESSION | :octicons-check-16: |
-    | [`YAFFS`](#yaffs) | FILESYSTEM | :octicons-check-16: |
+    | [`YAFFS`](#yaffs) | FILESYSTEM | :octicons-alert-fill-12: |
     | [`ZIP`](#zip) | ARCHIVE | :octicons-alert-fill-12: |
     | [`ZLIB`](#zlib) | COMPRESSION | :octicons-check-16: |
     | [`ZSTD`](#zstd) | COMPRESSION | :octicons-check-16: |
@@ -1854,7 +1854,7 @@
         - [XZ Wikipedia](https://en.wikipedia.org/wiki/XZ_Utils){ target="_blank" }
 ## YAFFS
 
-!!! success "Fully supported"
+!!! warning "Partially supported"
 
     === "Description"
 
@@ -1869,6 +1869,11 @@
 
         - [YAFFS Documentation](https://yaffs.net/){ target="_blank" }
         - [YAFFS Wikipedia](https://en.wikipedia.org/wiki/YAFFS){ target="_blank" }
+
+    === "Limitations"
+
+        - After a sparse write beyond a partially filled page, unblob fills the unused tail of that page with zeros. YAFFS Direct may return erased bytes (`0xff`) there instead.
+        - unblob may merge adjacent YAFFS2 images with the same layout, or adjacent YAFFS1 images when the second starts with a deleted page. Files from either image may be missing from the output.
 ## ZIP
 
 !!! warning "Partially supported"
