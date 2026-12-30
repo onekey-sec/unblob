@@ -82,6 +82,56 @@ class TestChunk:
     def test_contains(self, chunk1, chunk2, result):
         assert chunk1.contains(chunk2) is result
 
+    @pytest.mark.parametrize(
+        "chunk1, chunk2, result",
+        [
+            pytest.param(
+                Chunk(start_offset=0, end_offset=10),
+                Chunk(start_offset=10, end_offset=20),
+                False,
+                id="adjacent",
+            ),
+            pytest.param(
+                Chunk(start_offset=0, end_offset=10),
+                Chunk(start_offset=15, end_offset=20),
+                False,
+                id="disjoint",
+            ),
+            pytest.param(
+                Chunk(start_offset=0, end_offset=10),
+                Chunk(start_offset=5, end_offset=15),
+                True,
+                id="ends-inside-other",
+            ),
+            pytest.param(
+                Chunk(start_offset=5, end_offset=15),
+                Chunk(start_offset=0, end_offset=10),
+                True,
+                id="starts-inside-other",
+            ),
+            pytest.param(
+                Chunk(start_offset=0, end_offset=10),
+                Chunk(start_offset=1, end_offset=5),
+                False,
+                id="contains-other",
+            ),
+            pytest.param(
+                Chunk(start_offset=1, end_offset=5),
+                Chunk(start_offset=0, end_offset=10),
+                False,
+                id="contained-by-other",
+            ),
+            pytest.param(
+                Chunk(start_offset=0, end_offset=10),
+                Chunk(start_offset=0, end_offset=10),
+                True,
+                id="same-extent",
+            ),
+        ],
+    )
+    def test_partially_overlaps(self, chunk1, chunk2, result):
+        assert chunk1.partially_overlaps(chunk2) is result
+
     def test_range_hex(self):
         chunk = UnknownChunk(start_offset=3, end_offset=10)
         assert chunk.range_hex == "0x3-0xa"

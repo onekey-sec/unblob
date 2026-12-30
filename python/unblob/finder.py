@@ -26,6 +26,7 @@ class HyperscanMatchContext:
     all_chunks: list
     task_result: TaskResult
     start_offset: int
+    max_end_offset: int = 0
 
 
 def _calculate_chunk(
@@ -80,7 +81,9 @@ def _hyperscan_match(
 
     # Skip chunk calculation if this would start inside another one,
     # similar to remove_inner_chunks, but before we even begin calculating.
-    if any(chunk.contains_offset(real_offset) for chunk in context.all_chunks):
+    if real_offset < context.max_end_offset and any(
+        chunk.contains_offset(real_offset) for chunk in context.all_chunks
+    ):
         logger.debug(
             "Skip chunk calculation as pattern is inside an other chunk",
             handler=handler.NAME,
@@ -107,9 +110,19 @@ def _hyperscan_match(
         logger.debug("Chunk overflows file", chunk=chunk, _verbosity=2)
         return Scan.Continue
 
+    # The pattern match offset can move the start of a chunk before an already
+    # found one. Chunks are expected to be either nested or disjoint, so drop
+    # a chunk that only partially overlaps an other one.
+    if chunk.start_offset < context.max_end_offset and any(
+        chunk.partially_overlaps(found) for found in context.all_chunks
+    ):
+        logger.debug("Chunk overlaps an other chunk", chunk=chunk, _verbosity=2)
+        return Scan.Continue
+
     chunk.handler = handler
     logger.debug("Found valid chunk", chunk=chunk, handler=handler.NAME, _verbosity=1)
     context.all_chunks.append(chunk)
+    context.max_end_offset = max(context.max_end_offset, chunk.end_offset)
     context.start_offset = chunk.end_offset
 
     return Scan.Terminate

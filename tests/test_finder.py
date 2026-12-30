@@ -63,6 +63,30 @@ class TestHandlerExc(Handler):
         raise ValueError("Error")
 
 
+class TestHandlerY(Handler):
+    NAME = "handlerY"
+    PATTERNS = [Regex("Y")]
+
+    # like a file system superblock, the pattern sits well after the start of
+    # the chunk, so the chunk can start before an already found one
+    PATTERN_MATCH_OFFSET = -6
+
+    def calculate_chunk(self, file, start_offset: int):
+        del file  # unused argument
+        return ValidChunk(start_offset=start_offset, end_offset=start_offset + 5)
+
+
+class TestHandlerZ(Handler):
+    NAME = "handlerZ"
+    PATTERNS = [Regex("Z")]
+
+    PATTERN_MATCH_OFFSET = -6
+
+    def calculate_chunk(self, file, start_offset: int):
+        del file  # unused argument
+        return ValidChunk(start_offset=start_offset, end_offset=start_offset + 12)
+
+
 class TestHandlerL(Handler):
     NAME = "handlerL"
     PATTERNS = [Regex("L")]
@@ -184,6 +208,19 @@ def test_invalid_hexstring_pattern_raises():
             [ValidChunk(start_offset=3, end_offset=8)],
             id="exception-ignored-scan-continues",
         ),
+        pytest.param(
+            b"0A2345Y",
+            [ValidChunk(start_offset=1, end_offset=6)],
+            id="overlapping-chunk-ignored",
+        ),
+        pytest.param(
+            b"0A2345Z12345",
+            [
+                ValidChunk(start_offset=1, end_offset=6),
+                ValidChunk(start_offset=0, end_offset=12),
+            ],
+            id="chunk-containing-an-earlier-chunk-kept",
+        ),
         pytest.param(b"0", [], id="1-byte"),
         pytest.param(b"1234567890", [], id="no-chunk"),
         pytest.param(
@@ -226,6 +263,8 @@ def test_search_chunks(content, expected_chunks, task_result):
         TestHandlerEof,
         TestHandlerInvalid,
         TestHandlerExc,
+        TestHandlerY,
+        TestHandlerZ,
         TestHandlerL,
     )
 
