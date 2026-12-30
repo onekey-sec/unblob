@@ -1,10 +1,13 @@
+from pathlib import Path
+
 import attrs
 import pytest
+import structlog.testing
 from pyperscan import Scan
 
-from unblob.file_utils import DEFAULT_BUFSIZE, InvalidInputFormat
-from unblob.finder import build_hyperscan_database, search_chunks
-from unblob.models import File, Handler, HexString, Regex, ValidChunk
+from unblob.file_utils import DEFAULT_BUFSIZE, InvalidInputFormat, SeekError
+from unblob.finder import _calculate_chunk, build_hyperscan_database, search_chunks
+from unblob.models import File, Handler, HexString, Regex, Task, TaskResult, ValidChunk
 from unblob.parser import InvalidHexString
 
 
@@ -234,3 +237,45 @@ def test_search_chunks(content, expected_chunks, task_result):
     assert len(chunks) == len(expected_chunks)
     for expected_chunk, chunk in zip(expected_chunks, chunks, strict=False):
         assert attrs.evolve(chunk, id="") == attrs.evolve(expected_chunk, id="")
+
+
+@pytest.mark.parametrize(
+    "exc, message",
+    [
+        pytest.param(
+            InvalidInputFormat("bad magic"), "File format is invalid", id="invalid"
+        ),
+        pytest.param(
+            EOFError("eof"), "File ends before header could be read", id="eof"
+        ),
+        pytest.param(
+            SeekError("seek"), "Seek outside file during chunk calculation", id="seek"
+        ),
+    ],
+)
+def test_calculate_chunk_rejection_traceback_only_at_high_verbosity(exc, message):
+    class RejectingHandler(Handler):
+        NAME = "rejecting"
+        PATTERNS = []
+
+        def calculate_chunk(self, file, start_offset):
+            del file, start_offset
+            raise exc
+
+    task_result = TaskResult(task=Task(path=Path("/dev/null"), depth=0, blob_id=""))
+    with structlog.testing.capture_logs() as logs:
+        assert (
+            _calculate_chunk(
+                RejectingHandler(), File.from_bytes(b"data"), 0, task_result
+            )
+            is None
+        )
+
+    rejection, traceback_event = logs
+    assert rejection["event"] == message
+    assert rejection["_verbosity"] == 2
+    assert "exc_info" not in rejection
+    assert type(exc).__name__ in rejection["error"]
+    assert traceback_event["exc_info"] is exc
+    assert traceback_event["_verbosity"] == 3
+    assert task_result.reports == []
