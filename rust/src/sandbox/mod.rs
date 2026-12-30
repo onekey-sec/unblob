@@ -46,6 +46,9 @@ pub mod python {
     use self::exceptions::SandboxError;
 
     /// Enforces access restrictions
+    ///
+    /// File-system access is limited to `rules`. Binding and connecting TCP
+    /// sockets is always denied on kernels supporting it (Landlock ABI v4).
     #[pyfunction]
     #[pyo3(signature = (*rules: "AccessFS"))]
     fn restrict_access(rules: &Bound<'_, PyTuple>) -> PyResult<()> {
