@@ -499,11 +499,13 @@ class LVM2Handler(StructHandler):
         file.seek(start_offset + header.header_size, io.SEEK_SET)
         pv_header = self.cparser_le.lvm_pv_header_t(file)
 
-        pv_end = pv_start + pv_header.device_size
-        if pv_header.device_size == 0 or pv_end > file.size():
+        # The label sits in one of the first four sectors of the PV, so the PV spans
+        # at least the label sector this chunk was calculated from.
+        label_end = (header.sector + 1) * SECTOR_SIZE
+        if pv_header.device_size < label_end:
             raise InvalidInputFormat("Invalid LVM PV device size.")
 
         return ValidChunk(
             start_offset=pv_start,
-            end_offset=pv_end,
+            end_offset=pv_start + pv_header.device_size,
         )
