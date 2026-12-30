@@ -13,6 +13,7 @@ from unblob.models import (
     ValidChunk,
 )
 
+from ._dotnet_bundle import DotNetBundlePayload
 from ._headers import (
     CERTIFICATE_TABLE_ALIGNMENT,
     DataDirectory,
@@ -24,7 +25,11 @@ from ._upx import UPXPayload
 
 # Probed in order, the first payload found is extracted. NSIS comes first: makensis can
 # compress its stub with UPX (!packhdr), and the installer data is what matters then.
-PAYLOADS: tuple[PEPayload, ...] = (NSISPayload(), UPXPayload())
+PAYLOADS: tuple[PEPayload, ...] = (
+    NSISPayload(),
+    UPXPayload(),
+    DotNetBundlePayload(),
+)
 
 
 @attrs.define(repr=False)
@@ -71,9 +76,13 @@ class PEHandler(Handler):
                 title="UPX packheader definition (packhead.cpp, v4.2.2)",
                 url="https://github.com/upx/upx/blob/v4.2.2/src/packhead.cpp",
             ),
+            Reference(
+                title=".NET single-file bundle manifest (Manifest.cs, v8.0.0)",
+                url="https://github.com/dotnet/runtime/blob/v8.0.0/src/installer/managed/Microsoft.NET.HostModel/Bundle/Manifest.cs",
+            ),
         ],
         limitations=[
-            "Only NSIS and UPX are recognised.",
+            "Only NSIS, UPX and .NET single-file bundles are recognised.",
         ],
     )
 

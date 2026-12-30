@@ -1219,10 +1219,11 @@
         - [PE Format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format){ target="_blank" }
         - [NSIS firstheader definition (fileform.h, v3.11)](https://github.com/kichik/nsis/blob/v311/Source/exehead/fileform.h){ target="_blank" }
         - [UPX packheader definition (packhead.cpp, v4.2.2)](https://github.com/upx/upx/blob/v4.2.2/src/packhead.cpp){ target="_blank" }
+        - [.NET single-file bundle manifest (Manifest.cs, v8.0.0)](https://github.com/dotnet/runtime/blob/v8.0.0/src/installer/managed/Microsoft.NET.HostModel/Bundle/Manifest.cs){ target="_blank" }
 
     === "Limitations"
 
-        - Only NSIS and UPX are recognised.
+        - Only NSIS, UPX and .NET single-file bundles are recognised.
 ## PNG
 
 !!! warning "Partially supported"
